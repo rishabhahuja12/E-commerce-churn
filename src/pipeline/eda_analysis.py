@@ -1,12 +1,27 @@
-﻿"""Executable EDA and statistical tests for the cleaned transaction source."""
+"""Executable EDA and statistical tests for the cleaned transaction source."""
 from __future__ import annotations
 from pathlib import Path
 import json
 import numpy as np
 import pandas as pd
 from scipy import stats
+from statsmodels.stats.multicomp import pairwise_tukeyhsd
 from .data_quality import read_transactions, clean_transactions
 from .rfm_analysis import customer_rfm
+
+def cohens_d(left, right):
+    left, right = np.asarray(left, dtype=float), np.asarray(right, dtype=float)
+    pooled = np.sqrt(((len(left)-1)*left.var(ddof=1) + (len(right)-1)*right.var(ddof=1)) /
+                     max(1, len(left)+len(right)-2))
+    return float((left.mean() - right.mean()) / pooled) if pooled else 0.0
+
+def iqr_summary(series):
+    q1, q3 = series.quantile([0.25, 0.75])
+    iqr = q3 - q1
+    lower, upper = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+    mask = (series < lower) | (series > upper)
+    return {"q1": float(q1), "q3": float(q3), "lower_bound": float(lower),
+            "upper_bound": float(upper), "outlier_count": int(mask.sum())}
 
 def run_eda(path, snapshot_date="2026-06-18"):
     transactions, cleaning = clean_transactions(read_transactions(path))
@@ -17,26 +32,43 @@ def run_eda(path, snapshot_date="2026-06-18"):
     high = rfm.loc[rfm["Frequency"] >= 2, "Monetary"]
     low = rfm.loc[rfm["Frequency"] == 1, "Monetary"]
     ttest = stats.ttest_ind(high, low, equal_var=False)
-    groups = [group["Monetary"].to_numpy() for _, group in rfm.groupby("Segment") if len(group) >= 2]
+    groups_named = [(name, group["Monetary"].to_numpy()) for name, group in rfm.groupby("Segment") if len(group) >= 2]
+    groups = [values for _, values in groups_named]
     anova = stats.f_oneway(*groups) if len(groups) >= 2 else None
+    tukey_records = []
+    if len(groups_named) >= 2:
+        values = np.concatenate(groups)
+        labels = np.concatenate([[name] * len(group) for name, group in groups_named])
+        tukey = pairwise_tukeyhsd(values, labels)
+        tukey_records = [{"group1": str(row[0]), "group2": str(row[1]), "mean_difference": float(row[2]),
+                          "p_adjusted": float(row[3]), "lower": float(row[4]), "upper": float(row[5]),
+                          "reject": bool(row[6])} for row in tukey.summary().data[1:]]
     contingency = pd.crosstab(transactions["category"], transactions["item_count"] >= transactions["item_count"].median())
     chi = stats.chi2_contingency(contingency) if contingency.shape[0] > 1 and contingency.shape[1] > 1 else None
-    churned = rfm["ChurnEvent"].sum()
+    churned = int(rfm["ChurnEvent"].sum())
     n = len(rfm)
     proportion = churned / n if n else 0
     margin = 1.96 * np.sqrt(proportion * (1 - proportion) / n) if n else 0
+    anova_eta_squared = float(anova.statistic * (len(rfm) - len(groups)) /
+                              max(1, anova.statistic * (len(rfm) - len(groups)) + len(rfm) - 1)) if anova else None
     return {
         "cleaning": cleaning,
         "shape": {"transactions": int(len(transactions)), "customers": int(len(rfm))},
         "descriptive": transactions[["order_amount", "item_count"]].describe().to_dict(),
+        "outliers": {"order_amount": iqr_summary(transactions["order_amount"]),
+                     "item_count": iqr_summary(transactions["item_count"])},
         "category_summary": by_category.to_dict("records"),
         "monthly_summary": monthly.to_dict("records"),
         "welch_ttest": {"statistic": float(ttest.statistic), "pvalue": float(ttest.pvalue),
+                        "cohens_d": cohens_d(high, low),
                         "groups": {"repeat": int(len(high)), "one_time": int(len(low))}},
-        "anova": None if anova is None else {"statistic": float(anova.statistic), "pvalue": float(anova.pvalue)},
-        "chi_square": None if chi is None else {"statistic": float(chi[0]), "pvalue": float(chi[1])},
+        "anova": None if anova is None else {"statistic": float(anova.statistic), "pvalue": float(anova.pvalue),
+                                             "eta_squared": anova_eta_squared, "group_count": len(groups)},
+        "tukey_hsd": tukey_records,
+        "chi_square": None if chi is None else {"statistic": float(chi[0]), "pvalue": float(chi[1]),
+                                                "degrees_of_freedom": int(chi[2])},
         "churn_rate_ci_95": {"estimate": float(proportion), "lower": float(max(0, proportion-margin)),
-                             "upper": float(min(1, proportion+margin)), "n": n, "churned": int(churned)},
+                             "upper": float(min(1, proportion+margin)), "n": n, "churned": churned},
     }
 
 def main():
