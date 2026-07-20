@@ -82,3 +82,11 @@ Before publishing any result, validate the metric definition, reconcile independ
 
 The V1 churn label uses frequency >= 2 AND recency >= 90, while the demonstration features include Recency and Frequency. The resulting model metrics are therefore a pipeline demonstration, not production forecasting evidence. A production model should use an earlier observation window and a future outcome window.
 
+
+For the complete local V1 run after the cleaned workbook exists:
+
+~~~powershell
+python -m src.pipeline.run_pipeline
+~~~
+
+Add `--writeback` only when DATABASE_URL points to the intended PostgreSQL database.

@@ -79,7 +79,7 @@ def train_models(transactions: pd.DataFrame, snapshot_date=DEFAULT_SNAPSHOT, thr
 
 
 def save_report(result: dict, path: str | Path) -> None:
-    serializable = {k: v for k, v in result.items() if k not in {"models"}}
+    serializable = {k: v for k, v in result.items() if k not in {"models", "customer_outputs"}}
     Path(path).write_text(json.dumps(serializable, indent=2), encoding="utf-8")
 
 def shap_explanations(model, x_sample):
@@ -151,6 +151,7 @@ def run_churn_pipeline(transactions, snapshot_date=DEFAULT_SNAPSHOT, db_writebac
         result["writeback_rows"] = write_customer_analytics(output)
     result["customer_outputs"] = output
     return result
+
 
 
 

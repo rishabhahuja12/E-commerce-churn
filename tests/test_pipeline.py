@@ -68,3 +68,14 @@ def test_mixed_date_formats_are_parseable():
     assert len(cleaned) == 3
     assert cleaned["transaction_date"].notna().all()
 
+
+
+def test_model_report_excludes_in_memory_dataframe(tmp_path):
+    import json
+    from src.pipeline.churn_predictor import save_report
+    output = tmp_path / "model.json"
+    save_report({"models": {}, "customer_outputs": pd.DataFrame({"x": [1]}), "threshold": 0.5}, output)
+    saved = json.loads(output.read_text())
+    assert "customer_outputs" not in saved
+    assert saved["threshold"] == 0.5
+
