@@ -1,4 +1,5 @@
 from src.database.analytics import COHORT_SQL, RFM_SQL, write_customer_analytics
+from src.pipeline.validate_metrics import compare_customer_rfm
 import pandas as pd
 import pytest
 
@@ -11,3 +12,14 @@ def test_sql_queries_use_catalog_churn_definition():
 def test_writeback_rejects_incomplete_rfm():
     with pytest.raises(ValueError, match="missing columns"):
         write_customer_analytics(pd.DataFrame({"customer_id": [1]}))
+
+def test_customer_rfm_comparison_passes_identical_frames():
+    pandas = pd.DataFrame({
+        "customer_id": [1], "Recency": [10], "Frequency": [2], "Monetary": [100.0],
+        "RFM_Score": ["555"], "Segment": ["Champions"],
+    })
+    sql = pd.DataFrame({
+        "customer_id": [1], "recency": [10], "frequency": [2], "monetary": [100.0],
+        "rfm_score": ["555"], "rfm_segment": ["Champions"],
+    })
+    assert compare_customer_rfm(pandas, sql)["passed"]

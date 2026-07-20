@@ -33,3 +33,37 @@ def main():
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def compare_customer_rfm(pandas_rfm, sql_rfm, tolerance=0.01):
+    """Compare customer-level SQL/Pandas RFM outputs and return mismatch evidence."""
+    left = pandas_rfm[["customer_id", "Recency", "Frequency", "Monetary", "RFM_Score", "Segment"]].copy()
+    right = sql_rfm.rename(columns={
+        "recency": "Recency", "frequency": "Frequency", "monetary": "Monetary",
+        "rfm_score": "RFM_Score", "rfm_segment": "Segment",
+    })[["customer_id", "Recency", "Frequency", "Monetary", "RFM_Score", "Segment"]].copy()
+    merged = left.merge(right, on="customer_id", how="outer", suffixes=("_pandas", "_sql"), indicator=True)
+    missing = merged[merged["_merge"] != "both"]
+    numeric_mismatches = []
+    for column in ["Recency", "Frequency", "Monetary"]:
+        delta = (merged[column + "_pandas"] - merged[column + "_sql"]).abs()
+        numeric_mismatches.append(int((delta > tolerance).fillna(True).sum()))
+    categorical_mismatches = int(((merged["RFM_Score_pandas"] != merged["RFM_Score_sql"]) |
+                                  (merged["Segment_pandas"] != merged["Segment_sql"])).fillna(True).sum())
+    return {
+        "pandas_rows": int(len(left)), "sql_rows": int(len(right)),
+        "missing_customer_rows": int(len(missing)),
+        "numeric_mismatches": dict(zip(["Recency", "Frequency", "Monetary"], numeric_mismatches)),
+        "categorical_mismatches": categorical_mismatches,
+        "passed": len(missing) == 0 and sum(numeric_mismatches) == 0 and categorical_mismatches == 0,
+    }
+
+def triangulate_postgres(excel_path, snapshot_date="2026-06-18"):
+    from src.database.analytics import load_rfm_from_postgres
+    excel = clean_transactions(read_transactions(excel_path))[0]
+    pandas_rfm = customer_rfm(excel, snapshot_date)
+    sql_rfm = load_rfm_from_postgres(snapshot_date)
+    result = compare_customer_rfm(pandas_rfm, sql_rfm)
+    result["pandas_kpis"] = kpis(pandas_rfm)
+    return result
+
