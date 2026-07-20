@@ -1,0 +1,35 @@
+import pandas as pd
+from src.pipeline.data_quality import clean_transactions, validate_transactions
+from src.pipeline.rfm_analysis import customer_rfm, kpis
+
+def sample_transactions():
+    return pd.DataFrame([
+        {"transaction_id": 1, "customer_id": 10, "transaction_date": "2026-06-10", "order_amount": 100, "item_count": 1, "category": "Books"},
+        {"transaction_id": 2, "customer_id": 10, "transaction_date": "2026-05-01", "order_amount": 50, "item_count": 2, "category": "Books"},
+        {"transaction_id": 3, "customer_id": 11, "transaction_date": "2026-01-01", "order_amount": 25, "item_count": 1, "category": None},
+        {"transaction_id": 3, "customer_id": 11, "transaction_date": "2026-01-01", "order_amount": 25, "item_count": 1, "category": None},
+        {"transaction_id": 4, "customer_id": 12, "transaction_date": "2026-06-17", "order_amount": -1, "item_count": 1, "category": "Home"},
+    ])
+
+def test_cleaning_removes_bad_rows_and_duplicates():
+    cleaned, summary = clean_transactions(sample_transactions())
+    assert len(cleaned) == 3
+    assert summary["duplicate_ids_removed"] == 1
+    assert not validate_transactions(cleaned)
+    assert "Uncategorized" in cleaned["category"].tolist()
+
+def test_rfm_uses_catalog_formulas():
+    raw = sample_transactions().iloc[:3].copy()
+    rfm = customer_rfm(raw, "2026-06-18")
+    first = rfm.loc[rfm.customer_id == 10].iloc[0]
+    assert first.Recency == 8
+    assert first.Frequency == 2
+    assert first.Monetary == 150
+    assert first.ChurnEvent == 0
+
+def test_kpis_use_customer_eligibility_for_churn():
+    raw = sample_transactions().iloc[:3].copy()
+    result = kpis(customer_rfm(raw, "2026-06-18"))
+    assert result["revenue"] == 175
+    assert result["repeat_purchase_rate"] == 1 / 2
+
