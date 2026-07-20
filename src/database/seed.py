@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python
+#!/usr/bin/env python
 """Safe PostgreSQL seed loader for the cleaned Excel source."""
 from pathlib import Path
 import os
@@ -6,7 +6,7 @@ import pandas as pd
 import psycopg2
 from psycopg2.extras import execute_batch
 from dotenv import load_dotenv
-from src.pipeline.data_quality import TRANSACTION_COLUMNS, validate_transactions
+from src.pipeline.data_quality import TRANSACTION_COLUMNS, validate_transactions, _parse_dates
 
 load_dotenv()
 ROOT = Path(__file__).resolve().parents[2]
@@ -36,7 +36,7 @@ def seed_database(customers_path=None, cleaned_tx_path=None):
     missing = set(TRANSACTION_COLUMNS) - set(transactions.columns)
     if missing:
         raise ValueError("Transaction file is missing: " + ", ".join(sorted(missing)))
-    transactions["transaction_date"] = pd.to_datetime(transactions["transaction_date"], format="mixed", errors="raise")
+    transactions["transaction_date"] = _parse_dates(transactions["transaction_date"])
     transactions["category"] = transactions["category"].fillna("Uncategorized")
     errors = validate_transactions(transactions, customers["customer_id"])
     if errors:
@@ -61,3 +61,4 @@ def seed_database(customers_path=None, cleaned_tx_path=None):
 
 if __name__ == "__main__":
     print(seed_database())
+

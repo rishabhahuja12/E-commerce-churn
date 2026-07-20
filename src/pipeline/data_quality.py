@@ -90,3 +90,10 @@ def clean_to_excel(raw_path: str | Path, output_path: str | Path) -> dict[str, i
         pd.DataFrame([summary]).to_excel(writer, index=False, sheet_name="Cleaning_Audit")
     return summary
 
+
+def _parse_dates(values):
+    """Parse mixed Excel-style dates on both modern and older pandas versions."""
+    try:
+        return pd.to_datetime(values, errors="coerce", format="mixed")
+    except (TypeError, ValueError):
+        return pd.to_datetime(values, errors="coerce", infer_datetime_format=True)

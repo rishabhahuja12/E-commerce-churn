@@ -55,3 +55,16 @@ def test_business_threshold_preserves_recall_target():
     )
     assert 0.0 <= threshold <= 1.0
 
+
+
+def test_mixed_date_formats_are_parseable():
+    frame = sample_transactions().iloc[:1].copy()
+    frame = pd.concat([
+        frame.assign(transaction_id=20, transaction_date="01/02/2026"),
+        frame.assign(transaction_id=21, transaction_date="02-Jan-2026"),
+        frame.assign(transaction_id=22, transaction_date="2026/03/01"),
+    ], ignore_index=True)
+    cleaned, _ = clean_transactions(frame)
+    assert len(cleaned) == 3
+    assert cleaned["transaction_date"].notna().all()
+
