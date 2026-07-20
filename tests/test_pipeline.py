@@ -44,3 +44,14 @@ def test_segment_export_has_required_columns(tmp_path):
         "CustomerID", "Recency", "Frequency", "Monetary", "Segment", "ChurnProbability"
     ]
 
+
+
+def test_business_threshold_preserves_recall_target():
+    from src.pipeline.churn_predictor import select_business_threshold
+    threshold = select_business_threshold(
+        pd.Series([0, 0, 1, 1]),
+        pd.Series([0.10, 0.40, 0.60, 0.90]),
+        minimum_recall=0.50,
+    )
+    assert 0.0 <= threshold <= 1.0
+

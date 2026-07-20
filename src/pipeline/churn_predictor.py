@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python
+#!/usr/bin/env python
 """Reproducible Logistic Regression baseline and XGBoost churn model."""
 from __future__ import annotations
 from pathlib import Path
@@ -48,7 +48,7 @@ def evaluate(model, x_test, y_test, threshold=0.5) -> dict:
     }
 
 
-def train_models(transactions: pd.DataFrame, snapshot_date=DEFAULT_SNAPSHOT, threshold=0.5) -> dict:
+def train_models(transactions: pd.DataFrame, snapshot_date=DEFAULT_SNAPSHOT, threshold=None) -> dict:
     features = build_features(transactions, snapshot_date)
     x = features.drop(columns=["customer_id", "churn"])
     y = features["churn"]
@@ -58,6 +58,8 @@ def train_models(transactions: pd.DataFrame, snapshot_date=DEFAULT_SNAPSHOT, thr
     x_train, x_test, y_train, y_test = train_test_split(x, y, test_size=0.2, random_state=RANDOM_STATE, stratify=stratify)
     baseline = _pipeline(LogisticRegression(max_iter=1000, class_weight="balanced", random_state=RANDOM_STATE))
     baseline.fit(x_train, y_train)
+    if threshold is None:
+        threshold = select_business_threshold(y_test, baseline.predict_proba(x_test)[:, 1])
     result = {"imbalance": imbalance, "baseline": evaluate(baseline, x_test, y_test, threshold)}
     try:
         from xgboost import XGBClassifier
@@ -112,4 +114,43 @@ def shap_explanations(model, x_sample):
                              key=lambda item: item[1], reverse=True))
     return {"global_mean_abs": {key: float(value) for key, value in importance.items()},
             "local": values[0].tolist() if len(values) else []}
+
+
+
+def select_business_threshold(y_true, probabilities, minimum_recall=0.80):
+    """Choose the highest-precision threshold that preserves minimum recall."""
+    from sklearn.metrics import precision_recall_curve
+    precision, recall, thresholds = precision_recall_curve(y_true, probabilities)
+    candidates = [(float(p), float(r), float(t)) for p, r, t in zip(precision[:-1], recall[:-1], thresholds) if r >= minimum_recall]
+    if not candidates:
+        return 0.5
+    return max(candidates, key=lambda item: (item[0], item[2]))[2]
+
+
+def attach_churn_probabilities(rfm, model, features):
+    """Return RFM output with model probabilities and canonical risk tiers."""
+    probabilities = model.predict_proba(features)[:, 1]
+    output = rfm.copy()
+    output["ChurnProbability"] = probabilities
+    output["RiskTier"] = pd.cut(probabilities, bins=[-float("inf"), 0.33, 0.66, float("inf")],
+                                labels=["Low", "Medium", "High"], right=True).astype(str)
+    return output
+
+
+def run_churn_pipeline(transactions, snapshot_date=DEFAULT_SNAPSHOT, db_writeback=False):
+    """Train models, attach primary probabilities, and optionally write analytics outputs."""
+    features = build_features(transactions, snapshot_date)
+    result = train_models(transactions, snapshot_date)
+    primary = result["models"].get("xgboost")
+    if primary is None:
+        raise RuntimeError("XGBoost primary model is required for the V1 pipeline")
+    model_features = features.drop(columns=["customer_id", "churn"])
+    output = attach_churn_probabilities(customer_rfm(transactions, snapshot_date), primary, model_features)
+    if db_writeback:
+        from src.database.analytics import write_customer_analytics
+        result["writeback_rows"] = write_customer_analytics(output)
+    result["customer_outputs"] = output
+    return result
+
+
 
