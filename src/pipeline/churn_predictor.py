@@ -91,3 +91,25 @@ def shap_explanations(model, x_sample):
     global_importance = dict(sorted(zip(feature_names, abs(values).mean(axis=0)), key=lambda item: item[1], reverse=True))
     return {"global_mean_abs": {key: float(value) for key, value in global_importance.items()},
             "local": values[0].tolist() if len(values) else []}
+
+
+def shap_explanations(model, x_sample):
+    """Return SHAP values with a model-agnostic fallback for XGBoost version differences."""
+    import shap
+    feature_names = list(x_sample.columns)
+    transformer = model[:-1]
+    estimator = model.named_steps["model"]
+    transformed = transformer.transform(x_sample)
+    try:
+        values = shap.TreeExplainer(estimator)(transformed).values
+    except (ValueError, TypeError):
+        background = transformed[:min(50, len(transformed))]
+        explain = shap.Explainer(lambda values: estimator.predict_proba(values)[:, 1], background)
+        values = explain(transformed).values
+    if values.ndim == 3:
+        values = values[:, :, 1]
+    importance = dict(sorted(zip(feature_names, abs(values).mean(axis=0)),
+                             key=lambda item: item[1], reverse=True))
+    return {"global_mean_abs": {key: float(value) for key, value in importance.items()},
+            "local": values[0].tolist() if len(values) else []}
+
