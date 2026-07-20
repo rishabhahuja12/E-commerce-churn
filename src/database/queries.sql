@@ -1,15 +1,15 @@
-﻿-- Canonical PostgreSQL RFM query. Bind snapshot date as the first parameter.
+-- Canonical PostgreSQL RFM query. Bind snapshot date as the first parameter.
 WITH customer_rfm AS (
     SELECT c.customer_id,
-           (%s::date - MAX(t.transaction_date)::date) AS recency,
+           GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (%s::timestamp - MAX(t.transaction_date))) / 86400))::int AS recency,
            COUNT(DISTINCT t.transaction_id) AS frequency,
            SUM(t.order_amount)::numeric(12,2) AS monetary
     FROM customers c JOIN raw_transactions t USING (customer_id)
     GROUP BY c.customer_id
 ), scored AS (
-    SELECT *, NTILE(5) OVER (ORDER BY recency ASC) AS r_score,
-              NTILE(5) OVER (ORDER BY frequency DESC) AS f_score,
-              NTILE(5) OVER (ORDER BY monetary DESC) AS m_score
+    SELECT *, NTILE(5) OVER (ORDER BY recency ASC, customer_id ASC) AS r_score,
+              NTILE(5) OVER (ORDER BY frequency DESC, customer_id ASC) AS f_score,
+              NTILE(5) OVER (ORDER BY monetary DESC, customer_id ASC) AS m_score
     FROM customer_rfm
 )
 SELECT *,
@@ -48,3 +48,5 @@ SELECT c.*, s.cohort_size,
        c.active_customers::numeric / NULLIF(s.cohort_size,0) AS retention_rate
 FROM counts c JOIN sizes s USING (cohort_month)
 ORDER BY cohort_month, month_index;
+
+

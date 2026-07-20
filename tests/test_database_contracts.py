@@ -1,5 +1,5 @@
 from src.database.analytics import COHORT_SQL, RFM_SQL, write_customer_analytics
-from src.pipeline.validate_metrics import compare_customer_rfm
+from src.pipeline.validate_metrics import compare_cohort_frames, compare_customer_rfm
 import pandas as pd
 import pytest
 
@@ -23,3 +23,14 @@ def test_customer_rfm_comparison_passes_identical_frames():
         "rfm_score": ["555"], "rfm_segment": ["Champions"],
     })
     assert compare_customer_rfm(pandas, sql)["passed"]
+
+def test_cohort_comparison_normalizes_sql_month_types():
+    pandas = pd.DataFrame({
+        "cohort_month": ["2026-01"], "month_index": [0],
+        "active_customers": [10], "cohort_size": [10], "retention_rate": [1.0],
+    })
+    sql = pd.DataFrame({
+        "cohort_month": [pd.Timestamp("2026-01-01")], "month_index": [0],
+        "active_customers": [10], "cohort_size": [10], "retention_rate": [1.0],
+    })
+    assert compare_cohort_frames(pandas, sql)["passed"]

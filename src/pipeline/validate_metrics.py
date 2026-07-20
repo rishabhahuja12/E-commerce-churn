@@ -3,6 +3,7 @@
 from __future__ import annotations
 from pathlib import Path
 import json
+import pandas as pd
 from .data_quality import read_transactions, clean_transactions
 from .rfm_analysis import customer_rfm, kpis
 
@@ -66,4 +67,28 @@ def triangulate_postgres(excel_path, snapshot_date="2026-06-18"):
     result = compare_customer_rfm(pandas_rfm, sql_rfm)
     result["pandas_kpis"] = kpis(pandas_rfm)
     return result
+
+
+
+def compare_cohort_frames(pandas_cohort, sql_cohort, tolerance=1e-9):
+    """Compare cohort tables after normalizing month representation."""
+    left = pandas_cohort.copy()
+    right = sql_cohort.copy()
+    left["cohort_month"] = pd.to_datetime(left["cohort_month"]).dt.strftime("%Y-%m")
+    right["cohort_month"] = pd.to_datetime(right["cohort_month"]).dt.strftime("%Y-%m")
+    keys = ["cohort_month", "month_index"]
+    merged = left.merge(right, on=keys, how="outer", suffixes=("_pandas", "_sql"), indicator=True)
+    retention_delta = (merged["retention_rate_pandas"] - merged["retention_rate_sql"]).abs()
+    active_delta = (merged["active_customers_pandas"] - merged["active_customers_sql"]).abs()
+    return {
+        "pandas_rows": int(len(left)), "sql_rows": int(len(right)),
+        "missing_rows": int((merged["_merge"] != "both").sum()),
+        "retention_mismatches": int((retention_delta > tolerance).fillna(True).sum()),
+        "active_customer_mismatches": int((active_delta > 0).fillna(True).sum()),
+        "passed": len(merged) == len(left) == len(right)
+        and (retention_delta > tolerance).fillna(True).sum() == 0
+        and (active_delta > 0).fillna(True).sum() == 0,
+    }
+
+
 
