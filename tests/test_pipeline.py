@@ -33,3 +33,14 @@ def test_kpis_use_customer_eligibility_for_churn():
     assert result["revenue"] == 175
     assert result["repeat_purchase_rate"] == 1 / 2
 
+
+
+def test_segment_export_has_required_columns(tmp_path):
+    from src.pipeline.rfm_analysis import customer_rfm, export_segments
+    output = tmp_path / "segments.xlsx"
+    export_segments(customer_rfm(sample_transactions().iloc[:3], "2026-06-18"), output)
+    exported = pd.read_excel(output)
+    assert list(exported.columns) == [
+        "CustomerID", "Recency", "Frequency", "Monetary", "Segment", "ChurnProbability"
+    ]
+
