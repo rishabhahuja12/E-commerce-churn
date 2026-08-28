@@ -6,7 +6,14 @@ Single Source of Truth: docs/09-metrics-catalog.md
 """
 from __future__ import annotations
 from pathlib import Path
+import sys
 import os
+
+# Guarantee repository root is on sys.path for local and cloud execution
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
 import json
 import numpy as np
 import pandas as pd
@@ -18,8 +25,6 @@ from src.pipeline.data_quality import read_transactions, clean_transactions
 from src.pipeline.rfm_analysis import customer_rfm, cohort_retention, kpis, DEFAULT_SNAPSHOT, SEGMENT_ORDER
 from src.pipeline.churn_predictor import run_churn_pipeline, train_models, shap_explanations, attach_churn_probabilities
 from src.pipeline.eda_analysis import run_eda
-
-ROOT = Path(__file__).resolve().parents[2]
 
 # Page configuration
 st.set_page_config(
