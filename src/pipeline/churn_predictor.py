@@ -82,18 +82,6 @@ def save_report(result: dict, path: str | Path) -> None:
     serializable = {k: v for k, v in result.items() if k not in {"models", "customer_outputs"}}
     Path(path).write_text(json.dumps(serializable, indent=2), encoding="utf-8")
 
-def shap_explanations(model, x_sample):
-    """Return global mean absolute and local SHAP values for an XGBoost pipeline."""
-    import shap
-    feature_names = list(x_sample.columns)
-    transformer = model[:-1]
-    estimator = model.named_steps["model"]
-    transformed = transformer.transform(x_sample)
-    values = shap.TreeExplainer(estimator)(transformed).values
-    global_importance = dict(sorted(zip(feature_names, abs(values).mean(axis=0)), key=lambda item: item[1], reverse=True))
-    return {"global_mean_abs": {key: float(value) for key, value in global_importance.items()},
-            "local": values[0].tolist() if len(values) else []}
-
 
 def shap_explanations(model, x_sample):
     """Return SHAP values with a model-agnostic fallback for XGBoost version differences."""

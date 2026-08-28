@@ -11,9 +11,14 @@ from .rfm_analysis import customer_rfm
 
 def cohens_d(left, right):
     left, right = np.asarray(left, dtype=float), np.asarray(right, dtype=float)
-    pooled = np.sqrt(((len(left)-1)*left.var(ddof=1) + (len(right)-1)*right.var(ddof=1)) /
-                     max(1, len(left)+len(right)-2))
-    return float((left.mean() - right.mean()) / pooled) if pooled else 0.0
+    if len(left) < 2 or len(right) < 2:
+        return 0.0
+    denom = len(left) + len(right) - 2
+    if denom <= 0:
+        return 0.0
+    pooled_var = ((len(left) - 1) * left.var(ddof=1) + (len(right) - 1) * right.var(ddof=1)) / denom
+    pooled = np.sqrt(pooled_var)
+    return float((left.mean() - right.mean()) / pooled) if pooled > 0 else 0.0
 
 def iqr_summary(series):
     q1, q3 = series.quantile([0.25, 0.75])
@@ -45,12 +50,17 @@ def run_eda(path, snapshot_date="2026-06-18"):
                           "reject": bool(row[6])} for row in tukey.summary().data[1:]]
     contingency = pd.crosstab(transactions["category"], transactions["item_count"] >= transactions["item_count"].median())
     chi = stats.chi2_contingency(contingency) if contingency.shape[0] > 1 and contingency.shape[1] > 1 else None
-    churned = int(rfm["ChurnEvent"].sum())
-    n = len(rfm)
-    proportion = churned / n if n else 0
-    margin = 1.96 * np.sqrt(proportion * (1 - proportion) / n) if n else 0
-    anova_eta_squared = float(anova.statistic * (len(rfm) - len(groups)) /
-                              max(1, anova.statistic * (len(rfm) - len(groups)) + len(rfm) - 1)) if anova else None
+    eligible = rfm[rfm["Frequency"] >= 2]
+    churned_eligible = int(eligible["ChurnEvent"].sum()) if not eligible.empty else 0
+    n_eligible = len(eligible)
+    proportion = churned_eligible / n_eligible if n_eligible else 0.0
+    margin = 1.96 * np.sqrt(proportion * (1 - proportion) / n_eligible) if n_eligible else 0.0
+    if anova is not None and len(groups) >= 2:
+        df_between = len(groups) - 1
+        df_within = len(rfm) - len(groups)
+        anova_eta_squared = float((anova.statistic * df_between) / (anova.statistic * df_between + df_within))
+    else:
+        anova_eta_squared = None
     return {
         "cleaning": cleaning,
         "shape": {"transactions": int(len(transactions)), "customers": int(len(rfm))},
@@ -67,8 +77,9 @@ def run_eda(path, snapshot_date="2026-06-18"):
         "tukey_hsd": tukey_records,
         "chi_square": None if chi is None else {"statistic": float(chi[0]), "pvalue": float(chi[1]),
                                                 "degrees_of_freedom": int(chi[2])},
-        "churn_rate_ci_95": {"estimate": float(proportion), "lower": float(max(0, proportion-margin)),
-                             "upper": float(min(1, proportion+margin)), "n": n, "churned": churned},
+        "churn_rate_ci_95": {"estimate": float(proportion), "lower": float(max(0.0, proportion - margin)),
+                             "upper": float(min(1.0, proportion + margin)), "n_eligible": n_eligible,
+                             "churned": churned_eligible, "total_customers": len(rfm)},
     }
 
 def main():

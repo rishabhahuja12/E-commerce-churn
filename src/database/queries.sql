@@ -7,18 +7,18 @@ WITH customer_rfm AS (
     FROM customers c JOIN raw_transactions t USING (customer_id)
     GROUP BY c.customer_id
 ), scored AS (
-    SELECT *, NTILE(5) OVER (ORDER BY recency ASC, customer_id ASC) AS r_score,
-              NTILE(5) OVER (ORDER BY frequency DESC, customer_id ASC) AS f_score,
-              NTILE(5) OVER (ORDER BY monetary DESC, customer_id ASC) AS m_score
+    SELECT *, NTILE(5) OVER (ORDER BY recency DESC, customer_id ASC) AS r_score,
+              NTILE(5) OVER (ORDER BY frequency ASC, customer_id ASC) AS f_score,
+              NTILE(5) OVER (ORDER BY monetary ASC, customer_id ASC) AS m_score
     FROM customer_rfm
 )
 SELECT *,
        CONCAT(r_score, f_score, m_score) AS rfm_score,
        CASE
          WHEN r_score >= 4 AND f_score >= 4 THEN 'Champions'
+         WHEN r_score = 3 AND f_score = 3 THEN 'Needs Attention'
          WHEN r_score BETWEEN 3 AND 5 AND f_score BETWEEN 3 AND 5 THEN 'Loyal Customers'
          WHEN r_score >= 4 AND f_score <= 2 THEN 'Promising / New'
-         WHEN r_score = 3 AND f_score = 3 THEN 'Needs Attention'
          WHEN r_score <= 2 AND f_score >= 4 THEN 'Can''t Lose Them'
          WHEN r_score <= 2 AND f_score = 3 THEN 'At Risk'
          ELSE 'Hibernating / Lost'

@@ -79,3 +79,31 @@ def test_model_report_excludes_in_memory_dataframe(tmp_path):
     assert "customer_outputs" not in saved
     assert saved["threshold"] == 0.5
 
+
+def test_segment_classification_covers_all_seven_segments():
+    from src.pipeline.rfm_analysis import classify_segment
+    cases = [
+        ({"R_score": 5, "F_score": 5}, "Champions"),
+        ({"R_score": 4, "F_score": 4}, "Champions"),
+        ({"R_score": 3, "F_score": 3}, "Needs Attention"),
+        ({"R_score": 4, "F_score": 3}, "Loyal Customers"),
+        ({"R_score": 5, "F_score": 1}, "Promising / New"),
+        ({"R_score": 2, "F_score": 5}, "Can't Lose Them"),
+        ({"R_score": 1, "F_score": 3}, "At Risk"),
+        ({"R_score": 1, "F_score": 1}, "Hibernating / Lost"),
+    ]
+    for row, expected in cases:
+        assert classify_segment(pd.Series(row)) == expected, f"Failed for {row}: expected {expected}"
+
+
+def test_eda_analysis_calculates_valid_metrics(tmp_path):
+    from src.pipeline.eda_analysis import run_eda
+    excel_path = tmp_path / "test_txns.xlsx"
+    txns = sample_transactions()
+    txns.to_excel(excel_path, index=False)
+    results = run_eda(excel_path, snapshot_date="2026-06-18")
+    assert "welch_ttest" in results
+    assert "churn_rate_ci_95" in results
+    assert 0.0 <= results["churn_rate_ci_95"]["estimate"] <= 1.0
+
+

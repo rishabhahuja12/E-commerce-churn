@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python
+#!/usr/bin/env python
 """Canonical Pandas RFM, cohort, KPI, and Excel export pipeline."""
 from __future__ import annotations
 from pathlib import Path
@@ -20,9 +20,9 @@ def customer_rfm(transactions: pd.DataFrame, snapshot_date: str | pd.Timestamp =
     )
     grouped["recency"] = (snap - pd.to_datetime(grouped["last_transaction"])).dt.days.clip(lower=0)
     grouped = grouped.rename(columns={"frequency": "Frequency", "monetary": "Monetary", "recency": "Recency"})
-    grouped["R_score"] = _quintile(grouped["Recency"], ascending=True)
-    grouped["F_score"] = _quintile(grouped["Frequency"], ascending=False)
-    grouped["M_score"] = _quintile(grouped["Monetary"], ascending=False)
+    grouped["R_score"] = _quintile(grouped["Recency"], ascending=False)
+    grouped["F_score"] = _quintile(grouped["Frequency"], ascending=True)
+    grouped["M_score"] = _quintile(grouped["Monetary"], ascending=True)
     grouped["RFM_Score"] = grouped[["R_score", "F_score", "M_score"]].astype(str).agg("".join, axis=1)
     grouped["Segment"] = grouped.apply(classify_segment, axis=1)
     grouped["ChurnEvent"] = ((grouped["Frequency"] >= 2) & (grouped["Recency"] >= 90)).astype(int)
@@ -40,9 +40,9 @@ def _quintile(values: pd.Series, ascending: bool) -> pd.Series:
 def classify_segment(row: pd.Series) -> str:
     r, f = int(row["R_score"]), int(row["F_score"])
     if r >= 4 and f >= 4: return "Champions"
+    if r == 3 and f == 3: return "Needs Attention"
     if 3 <= r <= 5 and 3 <= f <= 5: return "Loyal Customers"
     if r >= 4 and f <= 2: return "Promising / New"
-    if r == 3 and f == 3: return "Needs Attention"
     if r <= 2 and f >= 4: return "Can't Lose Them"
     if r <= 2 and f == 3: return "At Risk"
     return "Hibernating / Lost"
