@@ -188,7 +188,6 @@ section[data-testid="stSidebar"] > div:first-child {
     padding-top: 1.8rem;
     padding-bottom: 4rem;
     max-width: 1220px;
-    animation: riseIn 0.25s ease-out;
 }
 
 h1, h2, h3 {
@@ -663,9 +662,7 @@ def _attach_models_and_shap(
             feat_df = build_feature_matrix(rfm, tx, snapshot)[FEATURE_COLUMNS]
             rfm = attach_churn_probabilities(rfm, xgb, feat_df)
             try:
-                model_res["shap"] = shap_explanations(
-                    xgb, feat_df.head(min(200, len(feat_df)))
-                )
+                model_res["shap"] = shap_explanations(xgb, feat_df)
             except Exception as exc:
                 model_res["shap"] = {"error": str(exc), "global_mean_abs": {}, "local": []}
         else:
@@ -755,6 +752,29 @@ def load_postgres_workspace(snapshot: str = "2026-06-18"):
     return tx, rfm, cohort, model_res, model_error, cleaning
 
 
+def _fast_cohort(cleaned_tx: pd.DataFrame) -> pd.DataFrame:
+    """Compute cohort retention on already-cleaned transactions without re-parsing dates."""
+    if cleaned_tx.empty:
+        return pd.DataFrame(columns=["cohort_month", "month_index", "active_customers", "cohort_size", "retention_rate"])
+    tx_d = cleaned_tx[["customer_id", "transaction_date"]]
+    first = tx_d.groupby("customer_id")["transaction_date"].min()
+    first_ym = first.dt.year * 12 + first.dt.month
+    act_ym = tx_d["transaction_date"].dt.year * 12 + tx_d["transaction_date"].dt.month
+    cust_first_ym = tx_d["customer_id"].map(first_ym)
+    cohort_month = tx_d["customer_id"].map(first.dt.to_period("M").astype(str))
+    month_index = (act_ym - cust_first_ym).astype(int)
+    work = pd.DataFrame({
+        "customer_id": tx_d["customer_id"].values,
+        "cohort_month": cohort_month.values,
+        "month_index": month_index.values,
+    })
+    counts = work.groupby(["cohort_month", "month_index"])["customer_id"].nunique().reset_index(name="active_customers")
+    sizes = work.groupby("cohort_month")["customer_id"].nunique().rename("cohort_size")
+    out = counts.join(sizes, on="cohort_month")
+    out["retention_rate"] = out["active_customers"] / out["cohort_size"]
+    return out.sort_values(["cohort_month", "month_index"]).reset_index(drop=True)
+
+
 def _segments_excel_bytes(rfm: pd.DataFrame) -> bytes:
     out = rfm.rename(columns={"customer_id": "CustomerID"}).copy()
     if "ChurnProbability" not in out.columns:
@@ -775,24 +795,37 @@ def _model_json_bytes(model_res: dict) -> bytes:
 
 
 # ---------------------------------------------------------------------------
-# UI PRIMITIVES
+# UI PRIMITIVES (ZERO DOUBLE-RERUN CALLBACKS)
 # ---------------------------------------------------------------------------
+def _set_screen(screen: str, mode: str | None = None) -> None:
+    st.session_state["screen"] = screen
+    if mode is not None:
+        st.session_state["mode"] = mode
+
+
+def _set_nav(page: str) -> None:
+    st.session_state["nav"] = page
+
+
+def _reset_state() -> None:
+    for key, val in STATE_DEFAULTS.items():
+        st.session_state[key] = val
+    for cache_key in ("_cache_xlsx", "_cache_eda", "_cache_model", "_cache_seg_csv", "_cache_key"):
+        st.session_state.pop(cache_key, None)
+
+
 def _go(screen: str, **kwargs) -> None:
     st.session_state["screen"] = screen
     for k, v in kwargs.items():
         st.session_state[k] = v
-    st.rerun()
 
 
 def _nav(page: str) -> None:
     st.session_state["nav"] = page
-    st.rerun()
 
 
 def _reset_workspace() -> None:
-    for key, val in STATE_DEFAULTS.items():
-        st.session_state[key] = val
-    st.rerun()
+    _reset_state()
 
 
 def _kpi_strip(items: list[tuple[str, str, str, str]]) -> None:
@@ -863,22 +896,17 @@ def render_welcome():
         if db_ready:
             b1, b2, b3 = st.columns([1.25, 1.15, 1.1])
             with b1:
-                if st.button("Connect PostgreSQL", type="primary", width="stretch"):
-                    _go("loading", mode="postgres")
+                st.button("Connect PostgreSQL", type="primary", width="stretch", on_click=_set_screen, args=("loading", "postgres"))
             with b2:
-                if st.button("Explore Demo", width="stretch"):
-                    _go("loading", mode="demo")
+                st.button("Explore Demo", width="stretch", on_click=_set_screen, args=("loading", "demo"))
             with b3:
-                if st.button("Upload Ledger", width="stretch"):
-                    _go("upload", mode="upload")
+                st.button("Upload Ledger", width="stretch", on_click=_set_screen, args=("upload", "upload"))
         else:
             b1, b2, _ = st.columns([1.2, 1.2, 1.2])
             with b1:
-                if st.button("Explore Demo", type="primary", width="stretch"):
-                    _go("loading", mode="demo")
+                st.button("Explore Demo", type="primary", width="stretch", on_click=_set_screen, args=("loading", "demo"))
             with b2:
-                if st.button("Upload Ledger", width="stretch"):
-                    _go("upload", mode="upload")
+                st.button("Upload Ledger", width="stretch", on_click=_set_screen, args=("upload", "upload"))
 
     with right:
         st.markdown(
@@ -922,8 +950,8 @@ def render_welcome():
 def render_upload():
     _, center, _ = st.columns([0.9, 2.2, 0.9])
     with center:
-        if st.button("← Back to cover"):
-            _go("welcome")
+        if st.button("← Back to cover", on_click=_set_screen, args=("welcome",)):
+            pass
 
         _page_header(
             "DATA INGESTION · CSV / EXCEL",
@@ -955,8 +983,8 @@ def render_upload():
 
         st.divider()
         st.caption("No file handy? Open the built-in synthetic ledger instead.")
-        if st.button("Explore Demo Dataset"):
-            _go("loading", mode="demo")
+        if st.button("Explore Demo Dataset", on_click=_set_screen, args=("loading", "demo")):
+            pass
 
 
 # ---------------------------------------------------------------------------
@@ -997,11 +1025,10 @@ def render_loading():
         st.error(f"Could not load data: {exc}")
         c1, c2 = st.columns(2)
         with c1:
-            if st.button("← Back to cover", width="stretch"):
-                _reset_workspace()
+            st.button("← Back to cover", width="stretch", on_click=_reset_state)
         with c2:
-            if mode != "demo" and st.button("Open Demo Dataset instead", type="primary", width="stretch"):
-                _go("loading", mode="demo")
+            if mode != "demo":
+                st.button("Open Demo Dataset instead", type="primary", width="stretch", on_click=_set_screen, args=("loading", "demo"))
         return
 
     st.session_state.update({
@@ -1014,8 +1041,13 @@ def render_loading():
         "source_label": source_label,
         "snapshot_date": snapshot,
         "nav": "overview",
+        "screen": "workspace",
     })
-    _go("workspace")
+    st.session_state.pop("_cache_xlsx", None)
+    st.session_state.pop("_cache_eda", None)
+    st.session_state.pop("_cache_model", None)
+    progress.empty()
+    render_workspace()
 
 
 # ---------------------------------------------------------------------------
@@ -1042,8 +1074,14 @@ def render_sidebar():
         ]
         current = st.session_state["nav"]
         for key, label in pages:
-            if st.button(label, key=f"nav_{key}", type=("primary" if current == key else "secondary"), width="stretch"):
-                _nav(key)
+            st.button(
+                label,
+                key=f"nav_{key}",
+                type=("primary" if current == key else "secondary"),
+                width="stretch",
+                on_click=_set_nav,
+                args=(key,),
+            )
 
         st.divider()
         st.markdown(
@@ -1065,8 +1103,7 @@ def render_sidebar():
         )
 
         st.divider()
-        if st.button("← Reset session", width="stretch"):
-            _reset_workspace()
+        st.button("← Reset session", width="stretch", on_click=_reset_state)
 
         return selected_segs, selected_tiers
 
@@ -1208,8 +1245,9 @@ def page_segments(filtered_rfm):
         '<div class="sec-note">High-value defection sits in the bottom-right quadrant: elevated order history with long days since last purchase.</div>',
         unsafe_allow_html=True,
     )
+    scatter_df = filtered_rfm[["customer_id", "Segment", "RFM_Score", "Recency", "Frequency", "Monetary", "ChurnProbability"]]
     scatter = _apply_editorial_chart(
-        alt.Chart(filtered_rfm)
+        alt.Chart(scatter_df)
         .mark_circle(opacity=0.65, stroke=SURFACE, strokeWidth=0.4)
         .encode(
             x=alt.X("Recency:Q", title="Recency (days since last order)", scale=alt.Scale(zero=False)),
@@ -1233,7 +1271,7 @@ def page_segments(filtered_rfm):
                 alt.Tooltip("ChurnProbability:Q", title="Churn risk", format=".1%"),
             ],
         )
-        .properties(height=360)
+        .properties(height=360, usermeta={"embedOptions": {"renderer": "canvas", "actions": False}})
         .interactive()
     )
     st.altair_chart(scatter, width="stretch")
@@ -1300,18 +1338,112 @@ def page_segments(filtered_rfm):
             width="stretch",
         )
     with d2:
-        st.download_button(
-            "Export Canonical Excel (.xlsx)",
-            _segments_excel_bytes(filtered_rfm),
-            "customer_segments.xlsx",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            width="stretch",
-        )
+        xlsx_key = (tuple(filtered_rfm["customer_id"].values[:5]), len(filtered_rfm))
+        cached_filt = st.session_state.get("_cache_filt_xlsx")
+        if cached_filt and cached_filt[0] == xlsx_key:
+            xlsx_bytes = cached_filt[1]
+        else:
+            if st.button("Prepare Excel (.xlsx)", width="stretch"):
+                st.session_state["_cache_filt_xlsx"] = (xlsx_key, _segments_excel_bytes(filtered_rfm))
+                xlsx_bytes = st.session_state["_cache_filt_xlsx"][1]
+            else:
+                xlsx_bytes = None
+        if xlsx_bytes is not None:
+            st.download_button(
+                "Download Excel (.xlsx)",
+                xlsx_bytes,
+                "customer_segments.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                width="stretch",
+            )
 
 
 # ---------------------------------------------------------------------------
 # PAGE 03: CHURN FORECAST (TEMPORAL LEAK-FREE V1.1)
 # ---------------------------------------------------------------------------
+@st.fragment
+def _render_simulator_fragment(
+    recency_series: pd.Series,
+    freq_series: pd.Series,
+    mon_series: pd.Series,
+    xgb_model,
+) -> None:
+    """Isolated fragment so slider drags re-score in <10ms without redrawing the page."""
+    s1, s2 = st.columns([1.15, 1], gap="large")
+    with s1:
+        max_r = max(240, int(recency_series.max()))
+        max_f = max(25, int(freq_series.max()))
+        max_m = max(3000, int(mon_series.max()))
+        c_a, c_b = st.columns(2)
+        with c_a:
+            sim_r = st.slider("Recency (days since order)", 0, max_r, min(45, max_r))
+            sim_f = st.slider("Frequency (orders)", 1, max_f, min(5, max_f))
+            sim_cats = st.slider("Distinct categories", 1, 6, 3)
+        with c_b:
+            sim_m = st.slider("Total spend ($)", 10, max_m, min(520, max_m), step=10)
+            sim_gap = st.slider("Avg days between orders", 0, 180, 28)
+            sim_tenure = st.slider("Tenure (days)", 1, 540, 210)
+
+    with s2:
+        r_sc = _quantile_score(sim_r, recency_series, higher_is_better=False)
+        f_sc = _quantile_score(sim_f, freq_series, higher_is_better=True)
+        m_sc = _quantile_score(sim_m, mon_series, higher_is_better=True)
+        sim_aov = sim_m / sim_f
+        eff_gap = 0.0 if sim_f == 1 else float(sim_gap)
+        eff_tenure = max(float(sim_tenure), float(sim_r))
+        order_rate = sim_f / max(eff_tenure / 30.0, 1.0)
+
+        sim_row = pd.DataFrame([{
+            "Recency": sim_r,
+            "Frequency": sim_f,
+            "Monetary": sim_m,
+            "avg_order_value": sim_aov,
+            "purchase_interval_avg": eff_gap,
+            "tenure_days": eff_tenure,
+            "order_rate_per_month": order_rate,
+            "category_count": float(sim_cats),
+            "R_score": r_sc,
+            "F_score": f_sc,
+            "M_score": m_sc,
+        }])[FEATURE_COLUMNS]
+
+        prob = float(xgb_model.predict_proba(sim_row)[0, 1])
+        tier = classify_risk_tier(prob)
+        color = RISK_COLORS[tier]
+
+        if f_sc >= 4 and r_sc <= 2:
+            seg_name = "Can't Lose Them"
+        elif r_sc <= 2 and f_sc == 3:
+            seg_name = "At Risk"
+        elif r_sc == 3 and f_sc == 3:
+            seg_name = "Needs Attention"
+        elif r_sc >= 4 and f_sc >= 4:
+            seg_name = "Champions"
+        elif r_sc >= 4 and f_sc <= 2:
+            seg_name = "Promising / New"
+        elif r_sc >= 3 and f_sc >= 3:
+            seg_name = "Loyal Customers"
+        else:
+            seg_name = "Hibernating / Lost"
+
+        elig_note = "" if sim_f >= 2 else " (F=1: outside repeat-buyer training cohort)"
+        st.markdown(
+            f'<div class="sim-panel">'
+            f'<div class="win-block-tag">Predicted 90-day churn probability{elig_note}</div>'
+            f'<div class="sim-prob" style="color:{color};">{prob:.1%}</div>'
+            f'<div style="font-family:JetBrains Mono,monospace;font-size:0.78rem;color:{color};text-transform:uppercase;letter-spacing:0.06em;">'
+            f'{tier} risk · {seg_name}</div>'
+            f'<div class="sim-bar-track"><div class="sim-bar-fill" style="width:{prob * 100:.1f}%;background:{color};"></div></div>'
+            f'<div class="sim-kv"><span>RFM Score</span><b>{r_sc}{f_sc}{m_sc}</b></div>'
+            f'<div class="sim-kv"><span>Avg Order Value</span><b>${sim_aov:,.2f}</b></div>'
+            f'<div class="sim-kv"><span>Cadence</span><b>{order_rate:.2f} orders/mo</b></div>'
+            f'<div style="font-size:0.83rem;color:#44403C;margin-top:0.85rem;line-height:1.5;">'
+            f'<b>Suggested action:</b> {PLAYBOOKS[seg_name]}</div>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+
+
 def page_churn(filtered_rfm, full_rfm, model_res, model_error):
     is_temporal = bool(model_res and model_res.get("training_mode") == "temporal_forward")
     mode_tag = "LEAK-FREE TEMPORAL MODEL" if is_temporal else "SNAPSHOT FALLBACK"
@@ -1407,82 +1539,15 @@ def page_churn(filtered_rfm, full_rfm, model_res, model_error):
     )
 
     has_xgb = bool(model_res and "models" in model_res and "xgboost" in model_res["models"])
-    s1, s2 = st.columns([1.15, 1], gap="large")
-    with s1:
-        max_r = max(240, int(full_rfm["Recency"].max()))
-        max_f = max(25, int(full_rfm["Frequency"].max()))
-        max_m = max(3000, int(full_rfm["Monetary"].max()))
-        c_a, c_b = st.columns(2)
-        with c_a:
-            sim_r = st.slider("Recency (days since order)", 0, max_r, min(45, max_r))
-            sim_f = st.slider("Frequency (orders)", 1, max_f, min(5, max_f))
-            sim_cats = st.slider("Distinct categories", 1, 6, 3)
-        with c_b:
-            sim_m = st.slider("Total spend ($)", 10, max_m, min(520, max_m), step=10)
-            sim_gap = st.slider("Avg days between orders", 0, 180, 28)
-            sim_tenure = st.slider("Tenure (days)", 1, 540, 210)
-
-    with s2:
-        if has_xgb:
-            r_sc = _quantile_score(sim_r, full_rfm["Recency"], higher_is_better=False)
-            f_sc = _quantile_score(sim_f, full_rfm["Frequency"], higher_is_better=True)
-            m_sc = _quantile_score(sim_m, full_rfm["Monetary"], higher_is_better=True)
-            sim_aov = sim_m / sim_f
-            eff_gap = 0.0 if sim_f == 1 else float(sim_gap)
-            eff_tenure = max(float(sim_tenure), float(sim_r))
-            order_rate = sim_f / max(eff_tenure / 30.0, 1.0)
-
-            sim_row = pd.DataFrame([{
-                "Recency": sim_r,
-                "Frequency": sim_f,
-                "Monetary": sim_m,
-                "avg_order_value": sim_aov,
-                "purchase_interval_avg": eff_gap,
-                "tenure_days": eff_tenure,
-                "order_rate_per_month": order_rate,
-                "category_count": float(sim_cats),
-                "R_score": r_sc,
-                "F_score": f_sc,
-                "M_score": m_sc,
-            }])[FEATURE_COLUMNS]
-
-            prob = float(model_res["models"]["xgboost"].predict_proba(sim_row)[0, 1])
-            tier = classify_risk_tier(prob)
-            color = RISK_COLORS[tier]
-
-            if f_sc >= 4 and r_sc <= 2:
-                seg_name = "Can't Lose Them"
-            elif r_sc <= 2 and f_sc == 3:
-                seg_name = "At Risk"
-            elif r_sc == 3 and f_sc == 3:
-                seg_name = "Needs Attention"
-            elif r_sc >= 4 and f_sc >= 4:
-                seg_name = "Champions"
-            elif r_sc >= 4 and f_sc <= 2:
-                seg_name = "Promising / New"
-            elif r_sc >= 3 and f_sc >= 3:
-                seg_name = "Loyal Customers"
-            else:
-                seg_name = "Hibernating / Lost"
-
-            elig_note = "" if sim_f >= 2 else " (F=1: outside repeat-buyer training cohort)"
-            st.markdown(
-                f'<div class="sim-panel">'
-                f'<div class="win-block-tag">Predicted 90-day churn probability{elig_note}</div>'
-                f'<div class="sim-prob" style="color:{color};">{prob:.1%}</div>'
-                f'<div style="font-family:JetBrains Mono,monospace;font-size:0.78rem;color:{color};text-transform:uppercase;letter-spacing:0.06em;">'
-                f'{tier} risk · {seg_name}</div>'
-                f'<div class="sim-bar-track"><div class="sim-bar-fill" style="width:{prob * 100:.1f}%;background:{color};"></div></div>'
-                f'<div class="sim-kv"><span>RFM Score</span><b>{r_sc}{f_sc}{m_sc}</b></div>'
-                f'<div class="sim-kv"><span>Avg Order Value</span><b>${sim_aov:,.2f}</b></div>'
-                f'<div class="sim-kv"><span>Cadence</span><b>{order_rate:.2f} orders/mo</b></div>'
-                f'<div style="font-size:0.83rem;color:#44403C;margin-top:0.85rem;line-height:1.5;">'
-                f'<b>Suggested action:</b> {PLAYBOOKS[seg_name]}</div>'
-                f'</div>',
-                unsafe_allow_html=True,
-            )
-        else:
-            st.warning("Simulator requires a trained XGBoost model.")
+    if has_xgb:
+        _render_simulator_fragment(
+            full_rfm["Recency"],
+            full_rfm["Frequency"],
+            full_rfm["Monetary"],
+            model_res["models"]["xgboost"],
+        )
+    else:
+        st.warning("Simulator requires a trained XGBoost model.")
 
     st.divider()
     fc1, fc2 = st.columns([1.1, 1], gap="large")
@@ -1714,31 +1779,42 @@ def page_pipeline(tx, rfm, cleaning, model_res, model_error, snapshot, mode):
     st.divider()
     st.markdown('<div class="sec-head">Session artifact downloads</div>', unsafe_allow_html=True)
     st.markdown(
-        '<div class="sec-note">Customer Segments workbook strictly preserves the canonical header contract: CustomerID, Recency, Frequency, Monetary, Segment, ChurnProbability.</div>',
+        '<div class="sec-note">Exports are built on demand and cached in your session so page switching stays instant. '
+        'The Customer Segments workbook preserves: CustomerID, Recency, Frequency, Monetary, Segment, ChurnProbability.</div>',
         unsafe_allow_html=True,
     )
     d1, d2, d3 = st.columns(3)
     with d1:
-        st.download_button(
-            "Customer Segments (.xlsx)",
-            _segments_excel_bytes(rfm),
-            "customer_segments.xlsx",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            width="stretch",
-        )
+        if "_cache_xlsx" not in st.session_state:
+            if st.button("Build Segments (.xlsx)", width="stretch"):
+                st.session_state["_cache_xlsx"] = _segments_excel_bytes(rfm)
+        if "_cache_xlsx" in st.session_state:
+            st.download_button(
+                "Download Segments (.xlsx)",
+                st.session_state["_cache_xlsx"],
+                "customer_segments.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                width="stretch",
+            )
     with d2:
-        st.download_button(
-            "EDA & Stats (.json)",
-            _eda_json_bytes(tx, snapshot),
-            "eda_results.json",
-            "application/json",
-            width="stretch",
-        )
+        if "_cache_eda" not in st.session_state:
+            if st.button("Build EDA Report (.json)", width="stretch"):
+                st.session_state["_cache_eda"] = _eda_json_bytes(tx, snapshot)
+        if "_cache_eda" in st.session_state:
+            st.download_button(
+                "Download EDA (.json)",
+                st.session_state["_cache_eda"],
+                "eda_results.json",
+                "application/json",
+                width="stretch",
+            )
     with d3:
         if model_res:
+            if "_cache_model" not in st.session_state:
+                st.session_state["_cache_model"] = _model_json_bytes(model_res)
             st.download_button(
-                "Churn Model Report (.json)",
-                _model_json_bytes(model_res),
+                "Download Model Report (.json)",
+                st.session_state["_cache_model"],
                 "churn_model_results.json",
                 "application/json",
                 width="stretch",
@@ -1771,7 +1847,7 @@ def render_workspace():
         filtered_cohort = cohort
     else:
         filtered_tx = tx[tx["customer_id"].isin(filtered_rfm["customer_id"])]
-        filtered_cohort = cohort_retention(filtered_tx)
+        filtered_cohort = _fast_cohort(filtered_tx)
 
     if nav == "overview":
         page_overview(filtered_rfm, filtered_tx, rfm, mode)

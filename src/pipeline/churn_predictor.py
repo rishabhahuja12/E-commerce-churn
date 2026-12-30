@@ -373,27 +373,41 @@ def save_report(result: dict, path: str | Path) -> None:
 
 
 def shap_explanations(model, x_sample):
-    """Return SHAP values with a model-agnostic fallback for XGBoost version differences."""
-    import shap
+    """Return exact TreeSHAP attributions (fast native XGBoost C++ path when SHAP hits v3 base_score bug)."""
     feature_names = list(x_sample.columns)
     transformer = model[:-1]
     estimator = model.named_steps["model"]
     transformed = transformer.transform(x_sample)
+    method = "shap_tree_explainer"
+    values = None
     try:
+        import shap
         values = shap.TreeExplainer(estimator)(transformed).values
-    except (ValueError, TypeError):
-        background = transformed[:min(50, len(transformed))]
-        explain = shap.Explainer(lambda vals: estimator.predict_proba(vals)[:, 1], background)
-        values = explain(transformed).values
+    except (ValueError, TypeError, ImportError):
+        # XGBoost 3.x stores base_score as bracketed string '[0.499]' which breaks SHAP 0.49 TreeExplainer.
+        # Native XGBoost pred_contribs=True computes the exact same C++ TreeSHAP values ~100x faster.
+        if hasattr(estimator, "get_booster"):
+            import xgboost as xgb
+            dmat = xgb.DMatrix(transformed, feature_names=feature_names)
+            contribs = estimator.get_booster().predict(dmat, pred_contribs=True)
+            values = contribs[:, :-1]  # drop final bias column
+            method = "xgboost_native_treeshap"
+        else:
+            import shap
+            background = transformed[:min(50, len(transformed))]
+            explain = shap.Explainer(lambda vals: estimator.predict_proba(vals)[:, 1], background)
+            values = explain(transformed).values
+            method = "shap_model_agnostic"
     if values.ndim == 3:
         values = values[:, :, 1]
     importance = dict(
-        sorted(zip(feature_names, abs(values).mean(axis=0)), key=lambda item: item[1], reverse=True)
+        sorted(zip(feature_names, np.abs(values).mean(axis=0)), key=lambda item: item[1], reverse=True)
     )
     return {
         "global_mean_abs": {key: float(value) for key, value in importance.items()},
         "local": values[0].tolist() if len(values) else [],
         "sample_rows": int(len(x_sample)),
+        "method": method,
     }
 
 
@@ -417,7 +431,7 @@ def run_churn_pipeline(transactions, snapshot_date=DEFAULT_SNAPSHOT, db_writebac
     scoring_features = build_feature_matrix(rfm, transactions, snapshot_date)[FEATURE_COLUMNS]
     output = attach_churn_probabilities(rfm, primary, scoring_features)
     try:
-        result["shap"] = shap_explanations(primary, scoring_features.head(min(200, len(scoring_features))))
+        result["shap"] = shap_explanations(primary, scoring_features)
     except Exception as exc:
         result["shap"] = {"error": str(exc), "global_mean_abs": {}, "local": []}
     if db_writeback:
