@@ -98,10 +98,19 @@ python -m src.pipeline.run_pipeline --writeback
 python -m src.pipeline.validate_metrics --postgres
 ```
 
-### 3. Launch the Streamlit App
+### 3. Launch the Flagship React + FastAPI App (Recommended)
 
 ```powershell
-streamlit run src/app/main.py
+cd frontend && npm install && npm run build && cd ..
+.venv\Scripts\python.exe -m uvicorn src.api.server:app --host 127.0.0.1 --port 8000
+```
+
+Open `http://127.0.0.1:8000` (API docs at `http://127.0.0.1:8000/docs`). For frontend hot-reload during development, run `npm run dev` inside `frontend/` (`http://127.0.0.1:5173`, proxying `/api` to `:8000`).
+
+### 4. Alternative: Launch the Streamlit App
+
+```powershell
+.venv\Scripts\python.exe -m streamlit run src/app/main.py
 ```
 
 ## Verify
