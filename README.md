@@ -11,9 +11,9 @@ The built-in dataset is synthetic (seed `42`) and is **not** evidence about a re
 - **PostgreSQL Layer:** Normalized schema, safe batch seeder, canonical RFM & cohort SQL queries, read-only transaction loader, and `customer_analytics` upsert write-back (`src/database/`).
 - **RFM & Cohorts:** Canonical quintile scoring (all 7 segments populated) and monthly cohort retention (`src/pipeline/rfm_analysis.py`).
 - **EDA & Hypothesis Testing:** Skewness, IQR outliers, correlation matrix, Welch t-test + Cohen's *d*, one-way ANOVA + η² + Tukey HSD, chi-square, and Wilson-score 95% churn CI (`src/pipeline/eda_analysis.py`, executed `notebooks/eda_exploration.ipynb` with charts).
-- **Churn Modeling & Explainability:** Logistic Regression baseline vs. XGBoost primary model on 8 non-PII behavioral features, 5-fold OOF training threshold selection, 5-fold CV ROC-AUC, and live SHAP attributions (`src/pipeline/churn_predictor.py`).
+- **Churn Modeling & Explainability (V1.1 Temporal Split):** Leak-free observation window (`<= snapshot - 90d`) → future 90-day outcome window on 11 non-PII behavioral features (`src/pipeline/churn_predictor.py`). Benchmarks Logistic Regression (`0.8641` test ROC-AUC) vs. XGBoost (`0.9621` test ROC-AUC) with 5-fold OOF training threshold selection (`0.4404`) and live SHAP attributions.
 - **Triangulation:** Customer-grain SQL ↔ Pandas RFM and cohort verification (`src/pipeline/validate_metrics.py`).
-- **Interactive Web App (RetentionOS):** Welcome screen with **PostgreSQL Live** (when `DATABASE_URL` is configured), **Explore Demo**, and **Upload Your Data** (CSV/XLSX with template download). Features cross-page global filters, live churn simulator, dynamic SHAP chart, dynamic cohort summary, and live session Excel/CSV/JSON exports (`src/app/main.py`).
+- **Interactive Web App (RetentionOS):** Editorial financial-ledger UI (`Instrument Serif` + `Plus Jakarta Sans` + `JetBrains Mono`, warm bone `#FAF9F6` canvas, hairline borders, monosemantic accents) with **PostgreSQL Live** (when `DATABASE_URL` is configured), **Explore Demo**, and **Upload Ledger** (CSV/XLSX with template download). Features cross-page filters, temporal window timeline, interactive 11-feature simulator, live SHAP chart, *Economist*-style cohort matrix, and live session Excel/CSV/JSON exports (`src/app/main.py`).
 - **Automated Tests:** Contract, statistical, ML leakage/threshold, dependency, and SQL alignment checks (`tests/`).
 - **Power BI Placeholder:** `powerbi/ecom_retention_dashboard.pbix` is an empty placeholder reserved for manual Power BI Desktop authoring (see manual dashboard spec in local docs).
 
@@ -125,6 +125,8 @@ Uploaded CSV/Excel files must include these 6 columns (a downloadable template i
 
 Customer PII (`name`, `email`, `address`) is never used as ML features or surfaced in UI tables/exports.
 
-## Model Limitation
+## Model Methodology & Limitations
 
-The V1 canonical churn label is `frequency >= 2 AND recency >= 90`, while behavioral features include `Recency` and `Frequency`. Although decision thresholds are now selected strictly from 5-fold out-of-fold training predictions (no `y_test` leakage), the XGBoost `ROC-AUC = 1.0000` still reflects label overlap rather than forward-looking forecasting. A production model should separate an earlier observation window (features) from a future outcome window (churn outcome).
+- **Descriptive Snapshot KPI (SQL/BI):** `90d Inactivity Rate` uses `frequency >= 2 AND recency >= 90` to stay aligned across Excel, SQL, and Pandas triangulation.
+- **Predictive ML Target (V1.1 Temporal Split):** Features are computed strictly from orders `<= cutoff_date` (`snapshot_date - 90 days`) for repeat buyers (`Frequency >= 2`), and the label is whether the customer made 0 orders in the subsequent 90-day outcome window `(cutoff_date, snapshot_date]`. Thresholds are selected strictly from 5-fold out-of-fold training predictions (no `y_test` leakage).
+- **Limitations:** Single-order buyers (`Frequency == 1`) lie outside the repeat-buyer training cohort and are flagged `ModelEligible = False`. Because the dataset is synthetic (seed 42), performance reflects archetype structure and is not live retailer evidence. Short uploaded datasets without both temporal classes gracefully fall back to the snapshot rule with an explicit UI warning.

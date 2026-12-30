@@ -1,11 +1,14 @@
 #!/usr/bin/env python
 """
-RetentionOS — E-Commerce Retention BI V1 Dashboard.
+RetentionOS — Editorial Retention Intelligence & Churn Ledger (V1.1).
+
+Design direction: warm archival broadsheet + precision financial ledger
+(Instrument Serif + Plus Jakarta Sans + JetBrains Mono).
 
 Entry paths:
-  - Demo (synthetic seed-42 dataset; reads local cleaned workbook or generates in-memory)
-  - PostgreSQL (shown automatically when DATABASE_URL or DB_* env vars are configured)
-  - Upload (CSV/XLSX matching the canonical transaction schema)
+  - Explore Demo (seed-42 synthetic data; local workbook or in-memory generation)
+  - Connect PostgreSQL (shown automatically when DATABASE_URL or DB_* env vars are set)
+  - Upload Ledger (CSV/XLSX matching the canonical 6-column transaction schema)
 """
 from __future__ import annotations
 
@@ -19,6 +22,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import altair as alt
+from matplotlib.colors import LinearSegmentedColormap
 import numpy as np
 import pandas as pd
 import streamlit as st
@@ -32,7 +36,7 @@ from src.database.analytics import (
 from src.database.generate_synthetic_data import generate_data
 from src.pipeline.churn_predictor import (
     FEATURE_COLUMNS,
-    LEAKAGE_NOTE,
+    MIN_ELIGIBLE_FREQUENCY,
     attach_churn_probabilities,
     build_feature_matrix,
     shap_explanations,
@@ -50,276 +54,566 @@ from src.pipeline.rfm_analysis import (
 )
 
 # ---------------------------------------------------------------------------
-# PAGE CONFIG & DESIGN SYSTEM
+# PAGE CONFIG & EDITORIAL ALTAIR THEME
 # ---------------------------------------------------------------------------
 st.set_page_config(
-    page_title="RetentionOS — Retention BI",
-    page_icon="◈",
+    page_title="RetentionOS — Retention Ledger",
+    page_icon="§",
     layout="wide",
     initial_sidebar_state="auto",
 )
 
+PAPER = "#FAF9F6"
+RAIL = "#F2EFE9"
+SURFACE = "#FFFFFF"
+RULE = "#E4E0D8"
+RULE_DARK = "#141413"
+INK = "#141413"
+MUTED = "#57534E"
+SUBTLE = "#78716C"
+EMERALD = "#155E4B"
+OCHRE = "#B45309"
+CRIMSON = "#B42318"
+
+EDITORIAL_CMAP = LinearSegmentedColormap.from_list(
+    "editorial_emerald", ["#F5F3EE", "#CBE0D7", "#5F9C87", "#155E4B"]
+)
+
+SEGMENT_COLORS = {
+    "Champions":          "#155E4B",
+    "Loyal Customers":    "#2E7A66",
+    "Promising / New":    "#3E5C76",
+    "Needs Attention":    "#B45309",
+    "Can't Lose Them":    "#9A3412",
+    "At Risk":            "#B42318",
+    "Hibernating / Lost": "#A8A29E",
+}
+
+RISK_COLORS = {
+    "Low":    EMERALD,
+    "Medium": OCHRE,
+    "High":   CRIMSON,
+}
+
+PLAYBOOKS = {
+    "Champions":          "VIP early access, referral credit, review prompt.",
+    "Loyal Customers":    "Adjacent-category cross-sell, tiered rewards.",
+    "Promising / New":    "14-day onboarding sequence, second-order nudge.",
+    "Needs Attention":    "Time-bounded offer, personal check-in email.",
+    "Can't Lose Them":    "High-touch win-back call and targeted credit.",
+    "At Risk":            "3-step automated win-back + feedback prompt.",
+    "Hibernating / Lost": "Quarterly reactivation sweep or suppress paid ads.",
+}
+
+
+def _apply_editorial_chart(chart: alt.Chart) -> alt.Chart:
+    return (
+        chart.configure(background="transparent")
+        .configure_view(strokeWidth=0, fill="transparent")
+        .configure_axis(
+            domain=False,
+            ticks=False,
+            gridColor="#EAE6DF",
+            gridWidth=1,
+            labelColor=SUBTLE,
+            titleColor=MUTED,
+            labelFont="JetBrains Mono, monospace",
+            labelFontSize=10.5,
+            titleFont="Plus Jakarta Sans, sans-serif",
+            titleFontSize=11,
+            titleFontWeight=500,
+            titlePadding=10,
+        )
+        .configure_legend(
+            labelFont="Plus Jakarta Sans, sans-serif",
+            labelFontSize=11,
+            labelColor=MUTED,
+            titleFont="Plus Jakarta Sans, sans-serif",
+            titleFontSize=11,
+            titleColor=INK,
+        )
+    )
+
+
+# ---------------------------------------------------------------------------
+# EDITORIAL CSS — ANTI-AI-SLOP BROADSHEET / LEDGER SYSTEM
+# ---------------------------------------------------------------------------
 st.markdown("""
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
 
 :root {
-    --bg: #F8FAFC;
+    --paper: #FAF9F6;
+    --rail: #F2EFE9;
     --surface: #FFFFFF;
-    --border: #E2E8F0;
-    --border-strong: #CBD5E1;
-    --ink: #0F172A;
-    --muted: #475569;
-    --subtle: #64748B;
-    --accent: #0F766E;
-    --accent-hover: #0D9488;
-    --accent-soft: #F0FDFA;
-    --danger: #DC2626;
-    --warning: #D97706;
-    --success: #059669;
+    --rule: #E4E0D8;
+    --rule-strong: #141413;
+    --ink: #141413;
+    --muted: #57534E;
+    --subtle: #78716C;
+    --emerald: #155E4B;
+    --ochre: #B45309;
+    --crimson: #B42318;
 }
 
-html, body, [class*="css"] {
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+@keyframes riseIn {
+    from { opacity: 0; transform: translateY(6px); }
+    to   { opacity: 1; transform: translateY(0); }
+}
+
+html, body, .stApp {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: var(--paper);
     color: var(--ink);
-}
-
-.stApp {
-    background:
-        radial-gradient(circle at 12% 0%, rgba(15, 118, 110, 0.06), transparent 42%),
-        radial-gradient(circle at 88% 8%, rgba(14, 116, 144, 0.05), transparent 36%),
-        var(--bg);
+    -webkit-font-smoothing: antialiased;
 }
 
 #MainMenu, footer { visibility: hidden; }
 .stDeployButton { display: none; }
+header[data-testid="stHeader"] {
+    background: transparent;
+    border-bottom: none;
+}
 
 section[data-testid="stSidebar"] {
-    background: rgba(255, 255, 255, 0.88);
-    backdrop-filter: blur(12px);
-    border-right: 1px solid var(--border);
+    background-color: var(--rail);
+    border-right: 1px solid var(--rule);
+}
+section[data-testid="stSidebar"] .block-container,
+section[data-testid="stSidebar"] > div:first-child {
+    padding-top: 1.5rem;
 }
 
 .block-container {
-    padding-top: 2.2rem;
-    padding-bottom: 3.5rem;
-    max-width: 1240px;
+    padding-top: 1.8rem;
+    padding-bottom: 4rem;
+    max-width: 1220px;
+    animation: riseIn 0.25s ease-out;
 }
 
 h1, h2, h3 {
-    font-family: 'Outfit', 'Inter', sans-serif;
-    letter-spacing: -0.025em;
+    font-family: 'Instrument Serif', Georgia, serif;
+    font-weight: 400;
     color: var(--ink);
+    letter-spacing: -0.015em;
 }
 
-.stButton > button {
-    border-radius: 10px;
+/* Sharp architectural buttons */
+.stButton > button,
+.stDownloadButton > button {
+    border-radius: 3px;
+    font-family: 'Plus Jakarta Sans', sans-serif;
+    font-size: 0.83rem;
     font-weight: 500;
-    font-size: 0.88rem;
-    border: 1px solid var(--border-strong);
+    letter-spacing: 0.01em;
+    padding: 0.52rem 1rem;
+    border: 1px solid #C8C3B9;
     background: var(--surface);
     color: var(--ink);
-    transition: all 0.16s ease;
+    box-shadow: none;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
-.stButton > button:hover {
-    border-color: var(--accent);
-    color: var(--accent);
-    transform: translateY(-1px);
-    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+.stButton > button:hover,
+.stDownloadButton > button:hover {
+    border-color: var(--ink);
+    background: #F5F3EE;
+    color: var(--ink);
+}
+.stButton > button:focus-visible,
+.stDownloadButton > button:focus-visible {
+    outline: 2px solid var(--emerald);
+    outline-offset: 2px;
 }
 .stButton > button[kind="primary"] {
-    background: linear-gradient(135deg, #0F766E 0%, #0D9488 100%);
-    color: #FFFFFF;
-    border-color: #0F766E;
+    background: var(--ink);
+    color: var(--paper);
+    border-color: var(--ink);
 }
 .stButton > button[kind="primary"]:hover {
-    background: linear-gradient(135deg, #115E59 0%, #0F766E 100%);
-    color: #FFFFFF;
-    border-color: #115E59;
-    box-shadow: 0 6px 16px rgba(15, 118, 110, 0.24);
+    background: #2C2B28;
+    border-color: #2C2B28;
+    color: var(--paper);
 }
 
-[data-testid="stMetric"] {
-    background: rgba(255, 255, 255, 0.92);
-    backdrop-filter: blur(8px);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 1rem 1.2rem;
-    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-[data-testid="stMetric"]:hover {
-    border-color: rgba(15, 118, 110, 0.35);
-    box-shadow: 0 6px 18px rgba(15, 23, 42, 0.06);
-}
-[data-testid="stMetricLabel"] {
-    font-size: 0.72rem;
-    font-weight: 600;
-    color: var(--subtle);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-}
-[data-testid="stMetricValue"] {
-    font-family: 'Outfit', 'Inter', sans-serif;
-    font-size: 1.65rem;
-    font-weight: 600;
-    color: var(--ink);
-}
-
-.hero-wrap {
-    text-align: center;
-    padding: 4.5rem 1.5rem 2.2rem;
-    max-width: 680px;
-    margin: 0 auto;
-}
-.hero-eyebrow {
-    display: inline-block;
-    padding: 4px 12px;
-    border-radius: 999px;
-    background: var(--accent-soft);
-    border: 1px solid rgba(15, 118, 110, 0.2);
-    color: var(--accent);
-    font-size: 0.72rem;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    margin-bottom: 1rem;
-}
-.hero-logo {
-    font-family: 'Outfit', sans-serif;
-    font-size: 3.1rem;
-    font-weight: 700;
-    letter-spacing: -0.04em;
-    line-height: 1.05;
-    color: var(--ink);
-    margin-bottom: 0.9rem;
-}
-.hero-logo span { color: var(--accent); }
-.hero-tagline {
-    font-size: 1.05rem;
+/* Sidebar nav links styled like an editorial index rail */
+section[data-testid="stSidebar"] .stButton > button {
+    justify-content: flex-start;
+    text-align: left;
+    border: none;
+    border-radius: 2px;
+    background: transparent;
     color: var(--muted);
-    line-height: 1.65;
-    margin-bottom: 0.5rem;
+    padding: 0.48rem 0.65rem;
+    font-size: 0.84rem;
+    font-weight: 500;
+}
+section[data-testid="stSidebar"] .stButton > button:hover {
+    background: #E8E4DC;
+    color: var(--ink);
+}
+section[data-testid="stSidebar"] .stButton > button[kind="primary"] {
+    background: var(--ink);
+    color: var(--paper);
+    font-weight: 600;
+}
+section[data-testid="stSidebar"] .stButton > button[kind="primary"]:hover {
+    background: #2C2B28;
+    color: var(--paper);
 }
 
-.feature-card {
-    background: rgba(255, 255, 255, 0.9);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 1.4rem 1.3rem;
-    height: 100%;
-    transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+/* Divider rules */
+hr {
+    border: none;
+    border-top: 1px solid var(--rule);
+    margin: 1.5rem 0;
 }
-.feature-card:hover {
-    transform: translateY(-2px);
-    border-color: rgba(15, 118, 110, 0.35);
-    box-shadow: 0 8px 20px rgba(15, 23, 42, 0.06);
-}
-.step-num {
-    font-size: 0.7rem;
-    font-weight: 700;
-    color: var(--accent);
-    text-transform: uppercase;
+
+/* Masthead strip */
+.masthead {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-top: 2px solid var(--ink);
+    border-bottom: 1px solid var(--rule);
+    padding: 0.6rem 0;
+    margin-bottom: 3rem;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.72rem;
     letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+.masthead-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--emerald);
+    margin-right: 6px;
+    vertical-align: middle;
+}
+
+/* Hero cover typography */
+.cover-headline {
+    font-family: 'Instrument Serif', Georgia, serif;
+    font-size: clamp(2.8rem, 5.2vw, 4.4rem);
+    font-weight: 400;
+    line-height: 1.01;
+    letter-spacing: -0.025em;
+    color: var(--ink);
+    margin: 0 0 1.25rem 0;
+}
+.cover-headline em {
+    font-style: italic;
+    color: var(--emerald);
+}
+.cover-lead {
+    font-size: 1.02rem;
+    line-height: 1.65;
+    color: var(--muted);
+    max-width: 540px;
+    margin: 0 0 1.85rem 0;
+}
+
+/* Dossier spec table on welcome screen */
+.spec-panel {
+    border: 1px solid var(--ink);
+    background: var(--surface);
+    padding: 1.4rem 1.5rem;
+}
+.spec-panel-head {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.68rem;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--subtle);
+    padding-bottom: 0.7rem;
+    border-bottom: 1px solid var(--rule);
+    margin-bottom: 0.35rem;
+}
+.spec-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 1rem;
+    padding: 0.72rem 0;
+    border-bottom: 1px solid #EFECE6;
+    font-size: 0.84rem;
+}
+.spec-row:last-child { border-bottom: none; padding-bottom: 0.1rem; }
+.spec-key { color: var(--subtle); }
+.spec-val {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.79rem;
+    font-weight: 500;
+    color: var(--ink);
+    text-align: right;
+}
+
+/* Bottom 3-column typographic workflow index */
+.wf-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    border-top: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule);
+    margin-top: 3.4rem;
+}
+.wf-col {
+    padding: 1.4rem 1.6rem 1.5rem 0;
+    border-right: 1px solid var(--rule);
+}
+.wf-col:nth-child(2) { padding-left: 1.6rem; }
+.wf-col:last-child { padding-left: 1.6rem; padding-right: 0; border-right: none; }
+.wf-num {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.7rem;
+    letter-spacing: 0.08em;
+    color: var(--subtle);
     margin-bottom: 0.45rem;
 }
-.step-title {
-    font-family: 'Outfit', sans-serif;
-    font-size: 1rem;
+.wf-title {
+    font-family: 'Instrument Serif', Georgia, serif;
+    font-size: 1.45rem;
+    line-height: 1.15;
+    color: var(--ink);
+    margin-bottom: 0.4rem;
+}
+.wf-body {
+    font-size: 0.84rem;
+    line-height: 1.6;
+    color: var(--muted);
+}
+
+/* Workspace page masthead */
+.page-eyebrow {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.69rem;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--subtle);
+    margin-bottom: 0.25rem;
+}
+.page-title {
+    font-family: 'Instrument Serif', Georgia, serif;
+    font-size: 2.55rem;
+    font-weight: 400;
+    line-height: 1.05;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+    margin: 0 0 0.4rem 0;
+}
+.page-insight {
+    font-size: 0.94rem;
+    line-height: 1.55;
+    color: var(--muted);
+    max-width: 780px;
+    padding-bottom: 1.1rem;
+    border-bottom: 2px solid var(--ink);
+    margin-bottom: 1.4rem;
+}
+
+/* Unified ledger KPI strip */
+.kpi-strip {
+    display: grid;
+    grid-template-columns: repeat(var(--cols, 4), 1fr);
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    margin-bottom: 1.1rem;
+}
+.kpi-cell {
+    padding: 1.05rem 1.25rem;
+    border-right: 1px solid var(--rule);
+}
+.kpi-cell:last-child { border-right: none; }
+.kpi-label {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.66rem;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--subtle);
+    margin-bottom: 0.35rem;
+}
+.kpi-val {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 1.55rem;
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.03em;
+    color: var(--ink);
+    line-height: 1.15;
+}
+.kpi-sub {
+    font-size: 0.76rem;
+    color: var(--subtle);
+    margin-top: 0.28rem;
+}
+.kpi-sub.pos { color: var(--emerald); font-weight: 500; }
+.kpi-sub.neg { color: var(--crimson); font-weight: 500; }
+.kpi-sub.warn { color: var(--ochre); font-weight: 500; }
+
+/* Section headers paired with 1-line insight */
+.sec-head {
+    font-family: 'Plus Jakarta Sans', sans-serif;
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: var(--ink);
+    letter-spacing: -0.01em;
+    margin: 0.4rem 0 0.12rem 0;
+}
+.sec-note {
+    font-size: 0.8rem;
+    color: var(--subtle);
+    margin: 0 0 0.75rem 0;
+    line-height: 1.45;
+}
+
+/* Source tag in sidebar */
+.rail-brand {
+    font-family: 'Instrument Serif', Georgia, serif;
+    font-size: 1.65rem;
+    line-height: 1;
     color: var(--ink);
     margin-bottom: 0.35rem;
 }
-.step-body {
+.rail-brand span { font-style: italic; color: var(--emerald); }
+.rail-chip {
+    display: inline-block;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.65rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 2px 7px;
+    border: 1px solid var(--ink);
+    color: var(--ink);
+    background: transparent;
+    margin: 0.2rem 0 0.3rem 0;
+}
+.rail-chip.pg { border-color: var(--emerald); color: var(--emerald); }
+.rail-chip.upload { border-color: var(--ochre); color: var(--ochre); }
+
+/* Editorial alert / callout bar */
+.ledger-notice {
+    border-left: 3px solid var(--crimson);
+    background: #FDF7F6;
+    border-top: 1px solid #F2DCDA;
+    border-right: 1px solid #F2DCDA;
+    border-bottom: 1px solid #F2DCDA;
+    padding: 0.78rem 1.05rem;
+    font-size: 0.85rem;
+    color: #7A1C16;
+    margin-bottom: 1.2rem;
+    line-height: 1.5;
+}
+.ledger-note {
+    border-left: 3px solid var(--emerald);
+    background: #F4F8F6;
+    border-top: 1px solid #D7E5DE;
+    border-right: 1px solid #D7E5DE;
+    border-bottom: 1px solid #D7E5DE;
+    padding: 0.78rem 1.05rem;
     font-size: 0.84rem;
-    color: var(--muted);
+    color: #164437;
+    margin: 0.75rem 0 1rem;
     line-height: 1.55;
 }
 
-.source-chip {
-    display: inline-block;
-    background: var(--accent-soft);
-    color: var(--accent);
-    border: 1px solid rgba(15, 118, 110, 0.22);
-    font-size: 0.7rem;
-    font-weight: 600;
-    padding: 3px 10px;
-    border-radius: 999px;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    margin-bottom: 0.45rem;
-}
-.source-chip.pg {
-    background: #EFF6FF;
-    color: #1D4ED8;
-    border-color: #BFDBFE;
-}
-.source-chip.upload {
-    background: #F5F3FF;
-    color: #6D28D9;
-    border-color: #DDD6FE;
-}
-
-.alert-bar {
-    background: linear-gradient(90deg, #FFF7ED 0%, #FFFBEB 100%);
-    border: 1px solid #FED7AA;
-    border-left: 4px solid #EA580C;
-    border-radius: 10px;
+/* Temporal window timeline strip */
+.window-strip {
+    display: grid;
+    grid-template-columns: 1.4fr 0.1fr 1fr;
+    gap: 0.6rem;
+    align-items: center;
+    background: var(--surface);
+    border: 1px solid var(--rule);
     padding: 0.85rem 1.15rem;
-    font-size: 0.88rem;
-    color: #9A3412;
-    margin: 0.75rem 0 1.4rem;
+    margin-bottom: 1.2rem;
+}
+.win-block-tag {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.64rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--subtle);
+}
+.win-block-main {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--ink);
+    margin-top: 0.15rem;
+}
+.win-arrow {
+    text-align: center;
+    font-family: 'JetBrains Mono', monospace;
+    color: var(--subtle);
+    font-size: 1rem;
 }
 
-.callout {
+/* Simulator readout card */
+.sim-panel {
     background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 1.1rem 1.25rem;
-    font-size: 0.86rem;
+    border: 1px solid var(--ink);
+    padding: 1.45rem 1.55rem;
+}
+.sim-prob {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 3.1rem;
+    font-weight: 600;
+    letter-spacing: -0.04em;
+    line-height: 1.05;
+    margin: 0.25rem 0 0.2rem 0;
+}
+.sim-bar-track {
+    width: 100%;
+    height: 6px;
+    background: #ECE8E0;
+    margin: 0.85rem 0 1rem 0;
+}
+.sim-bar-fill { height: 100%; transition: width 180ms ease; }
+.sim-kv {
+    display: flex;
+    justify-content: space-between;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.78rem;
+    padding: 0.35rem 0;
+    border-bottom: 1px solid #F0EDE6;
     color: var(--muted);
-    line-height: 1.65;
+}
+.sim-kv b { color: var(--ink); }
+
+/* Quiet native metric fallback if used */
+[data-testid="stMetric"] {
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    border-radius: 2px;
+    padding: 0.85rem 1rem;
+}
+[data-testid="stMetricLabel"] {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.66rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--subtle);
+}
+[data-testid="stMetricValue"] {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 1.4rem;
+    color: var(--ink);
 }
 
-.sim-card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 1.5rem;
-    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+@media (max-width: 900px) {
+    .wf-grid { grid-template-columns: 1fr; }
+    .wf-col { border-right: none; border-bottom: 1px solid var(--rule); padding: 1.1rem 0; }
+    .kpi-strip { grid-template-columns: repeat(2, 1fr); }
+    .kpi-cell { border-bottom: 1px solid var(--rule); }
 }
 </style>
 """, unsafe_allow_html=True)
 
 # ---------------------------------------------------------------------------
-# CONSTANTS
+# STATE & DATA SOURCES
 # ---------------------------------------------------------------------------
-PLAYBOOKS = {
-    "Champions":          "VIP loyalty program, early access, referral incentives.",
-    "Loyal Customers":    "Cross-sell adjacent categories, tiered volume discounts.",
-    "Promising / New":    "14-day onboarding drip, 15% second-order discount.",
-    "Needs Attention":    "Time-sensitive flash offer, personal check-in email.",
-    "Can't Lose Them":    "High-touch win-back, 25% retention incentive.",
-    "At Risk":            "3-touch automated win-back campaign, feedback survey.",
-    "Hibernating / Lost": "Quarterly reactivation email or suppress from paid channels.",
-}
-
-SEGMENT_COLORS = {
-    "Champions":          "#059669",
-    "Loyal Customers":    "#0F766E",
-    "Promising / New":    "#2563EB",
-    "Needs Attention":    "#D97706",
-    "Can't Lose Them":    "#EA580C",
-    "At Risk":            "#DC2626",
-    "Hibernating / Lost": "#64748B",
-}
-
-RISK_COLORS = {
-    "Low":    "#059669",
-    "Medium": "#D97706",
-    "High":   "#DC2626",
-}
-
 DEMO_CLEAN_PATH = ROOT / "data" / "cleaned_transactions.xlsx"
 DEMO_RAW_PATH = ROOT / "data" / "raw_transactions.csv"
 
@@ -345,20 +639,16 @@ STATE_DEFAULTS = {
     "cleaning": {},
     "source_label": "",
     "snapshot_date": DEFAULT_SNAPSHOT.strftime("%Y-%m-%d"),
-    "load_error": None,
     "_upload_bytes": None,
     "_upload_name": None,
     "_upload_snapshot": None,
 }
 
-for _key, _val in STATE_DEFAULTS.items():
-    if _key not in st.session_state:
-        st.session_state[_key] = _val
+for _k, _v in STATE_DEFAULTS.items():
+    if _k not in st.session_state:
+        st.session_state[_k] = _v
 
 
-# ---------------------------------------------------------------------------
-# ANALYTICS PIPELINE HELPERS (CACHED)
-# ---------------------------------------------------------------------------
 def _attach_models_and_shap(
     tx: pd.DataFrame,
     rfm: pd.DataFrame,
@@ -370,7 +660,7 @@ def _attach_models_and_shap(
         model_res = train_models(tx, snapshot)
         xgb = model_res["models"].get("xgboost")
         if xgb is not None:
-            feat_df = build_feature_matrix(rfm, tx)[FEATURE_COLUMNS]
+            feat_df = build_feature_matrix(rfm, tx, snapshot)[FEATURE_COLUMNS]
             rfm = attach_churn_probabilities(rfm, xgb, feat_df)
             try:
                 model_res["shap"] = shap_explanations(
@@ -382,18 +672,19 @@ def _attach_models_and_shap(
             rfm = rfm.copy()
             rfm["ChurnProbability"] = rfm["ChurnEvent"].astype(float)
             rfm["RiskTier"] = rfm["ChurnProbability"].apply(classify_risk_tier)
-            model_error = "XGBoost is not installed; showing canonical churn rule indicator."
+            rfm["ModelEligible"] = rfm["Frequency"] >= MIN_ELIGIBLE_FREQUENCY
+            model_error = "XGBoost is not installed; falling back to snapshot churn rule."
     except Exception as exc:
         model_error = str(exc)
         rfm = rfm.copy()
         rfm["ChurnProbability"] = rfm["ChurnEvent"].astype(float)
         rfm["RiskTier"] = rfm["ChurnProbability"].apply(classify_risk_tier)
+        rfm["ModelEligible"] = rfm["Frequency"] >= MIN_ELIGIBLE_FREQUENCY
     return rfm, model_res, model_error
 
 
 @st.cache_data(show_spinner=False)
 def load_demo_workspace(snapshot: str = "2026-06-18"):
-    """Load local cleaned demo workbook, or generate seed-42 synthetic data in-memory."""
     if DEMO_CLEAN_PATH.exists():
         raw_df = read_transactions(DEMO_CLEAN_PATH)
         origin = "data/cleaned_transactions.xlsx"
@@ -414,14 +705,13 @@ def load_demo_workspace(snapshot: str = "2026-06-18"):
 
 @st.cache_data(show_spinner=False)
 def load_upload_workspace(raw_bytes: bytes, filename: str, snapshot: str):
-    """Parse, validate, clean, and analyze an uploaded CSV/Excel file."""
     lower = filename.lower()
     if lower.endswith(".csv"):
         raw_df = pd.read_csv(io.BytesIO(raw_bytes))
     elif lower.endswith((".xlsx", ".xls")):
         raw_df = pd.read_excel(io.BytesIO(raw_bytes))
     else:
-        raise ValueError("Unsupported file type. Please upload a .csv, .xlsx, or .xls file.")
+        raise ValueError("Unsupported file type. Upload a .csv, .xlsx, or .xls file.")
 
     tx, cleaning = clean_transactions(raw_df)
     if len(tx) == 0:
@@ -435,7 +725,6 @@ def load_upload_workspace(raw_bytes: bytes, filename: str, snapshot: str):
 
 @st.cache_data(show_spinner=False)
 def load_postgres_workspace(snapshot: str = "2026-06-18"):
-    """Load canonical RFM, cohorts, and read-only transactions from PostgreSQL."""
     tx_raw = load_transactions_from_postgres()
     tx, cleaning = clean_transactions(tx_raw)
     sql_rfm = load_rfm_from_postgres(snapshot)
@@ -467,7 +756,6 @@ def load_postgres_workspace(snapshot: str = "2026-06-18"):
 
 
 def _segments_excel_bytes(rfm: pd.DataFrame) -> bytes:
-    """Build canonical Excel download with exact required columns."""
     out = rfm.rename(columns={"customer_id": "CustomerID"}).copy()
     if "ChurnProbability" not in out.columns:
         out["ChurnProbability"] = out["ChurnEvent"].astype(float)
@@ -478,8 +766,7 @@ def _segments_excel_bytes(rfm: pd.DataFrame) -> bytes:
 
 
 def _eda_json_bytes(tx: pd.DataFrame, snapshot: str) -> bytes:
-    eda = run_eda_on_frame(tx, snapshot)
-    return json.dumps(eda, indent=2).encode("utf-8")
+    return json.dumps(run_eda_on_frame(tx, snapshot), indent=2).encode("utf-8")
 
 
 def _model_json_bytes(model_res: dict) -> bytes:
@@ -488,7 +775,7 @@ def _model_json_bytes(model_res: dict) -> bytes:
 
 
 # ---------------------------------------------------------------------------
-# UI HELPERS
+# UI PRIMITIVES
 # ---------------------------------------------------------------------------
 def _go(screen: str, **kwargs) -> None:
     st.session_state["screen"] = screen
@@ -508,101 +795,123 @@ def _reset_workspace() -> None:
     st.rerun()
 
 
-def _fmt_usd(v: float) -> str:
-    return f"${v:,.0f}"
+def _kpi_strip(items: list[tuple[str, str, str, str]]) -> None:
+    """Render a unified hairline KPI ledger strip: (label, value, sub, tone)."""
+    cols = len(items)
+    cells = "".join(
+        f'<div class="kpi-cell">'
+        f'<div class="kpi-label">{label}</div>'
+        f'<div class="kpi-val">{value}</div>'
+        f'<div class="kpi-sub {tone}">{sub}</div>'
+        f'</div>'
+        for label, value, sub, tone in items
+    )
+    st.markdown(f'<div class="kpi-strip" style="--cols:{cols};">{cells}</div>', unsafe_allow_html=True)
 
 
-def _fmt_pct(v: float) -> str:
-    return f"{v:.1%}"
+def _page_header(eyebrow: str, title: str, insight: str) -> None:
+    st.markdown(
+        f'<div class="page-eyebrow">{eyebrow}</div>'
+        f'<h1 class="page-title">{title}</h1>'
+        f'<div class="page-insight">{insight}</div>',
+        unsafe_allow_html=True,
+    )
 
 
-def _fmt_num(v: float) -> str:
-    return f"{v:,.0f}"
-
-
-def _source_badge(mode: str | None) -> str:
+def _rail_badge(mode: str | None) -> str:
     if mode == "postgres":
-        return '<div class="source-chip pg">PostgreSQL Live</div>'
+        return '<div class="rail-chip pg">PG · LIVE</div>'
     if mode == "upload":
-        return '<div class="source-chip upload">Uploaded Dataset</div>'
-    return '<div class="source-chip">Demo · Synthetic</div>'
+        return '<div class="rail-chip upload">CSV · UPLOAD</div>'
+    return '<div class="rail-chip">DEMO · SEED 42</div>'
 
 
 def _quantile_score(value: float, series: pd.Series, higher_is_better: bool) -> int:
     edges = np.quantile(series.astype(float), [0.2, 0.4, 0.6, 0.8])
-    bucket = int(np.searchsorted(edges, value, side="right")) + 1  # 1..5 ascending
+    bucket = int(np.searchsorted(edges, value, side="right")) + 1
     return bucket if higher_is_better else 6 - bucket
 
 
 # ---------------------------------------------------------------------------
-# SCREEN: WELCOME
+# SCREEN: WELCOME (EDITORIAL DOSSIER COVER)
 # ---------------------------------------------------------------------------
 def render_welcome():
     db_ready = is_db_configured()
-    st.markdown("""
-    <div class="hero-wrap">
-        <div class="hero-eyebrow">Retention BI V1</div>
-        <div class="hero-logo">Retention<span>OS</span></div>
-        <div class="hero-tagline">
-            RFM segmentation, cohort retention curves, and explainable churn scoring
-            built on a single canonical metrics catalog.
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
-
-    if db_ready:
-        _, c_pg, c_demo, c_up, _ = st.columns([1.2, 1.6, 1.6, 1.6, 1.2])
-        with c_pg:
-            if st.button("Connect PostgreSQL", type="primary", use_container_width=True):
-                _go("loading", mode="postgres", load_error=None)
-        with c_demo:
-            if st.button("Explore Demo", use_container_width=True):
-                _go("loading", mode="demo", load_error=None)
-        with c_up:
-            if st.button("Upload Your Data", use_container_width=True):
-                _go("upload", mode="upload", load_error=None)
-    else:
-        _, c_demo, c_gap, c_up, _ = st.columns([1.8, 1.6, 0.25, 1.6, 1.8])
-        with c_demo:
-            if st.button("Explore Demo", type="primary", use_container_width=True):
-                _go("loading", mode="demo", load_error=None)
-        with c_up:
-            if st.button("Upload Your Data", use_container_width=True):
-                _go("upload", mode="upload", load_error=None)
-
-    st.markdown("<div style='height: 2.5rem'></div>", unsafe_allow_html=True)
-
+    right_status = (
+        '<span class="masthead-dot"></span>POSTGRESQL DETECTED · ZERO PII'
+        if db_ready
+        else '<span class="masthead-dot"></span>SYNTHETIC SEED 42 · ZERO PII'
+    )
     st.markdown(
-        "<p style='text-align:center; font-size:0.75rem; color:#64748B; font-weight:600; "
-        "text-transform:uppercase; letter-spacing:0.08em; margin-bottom:1rem;'>How it works</p>",
+        f'<div class="masthead">'
+        f'<span>RETENTION BI · V1.1 LEDGER</span>'
+        f'<span>{right_status}</span>'
+        f'</div>',
         unsafe_allow_html=True,
     )
-    c1, c2, c3 = st.columns(3)
-    with c1:
-        st.markdown("""
-        <div class="feature-card">
-            <div class="step-num">Step 1</div>
-            <div class="step-title">Connect transaction data</div>
-            <div class="step-body">Explore the seed-42 synthetic dataset, connect PostgreSQL via DATABASE_URL, or upload your own CSV/Excel ledger.</div>
-        </div>""", unsafe_allow_html=True)
-    with c2:
-        st.markdown("""
-        <div class="feature-card">
-            <div class="step-num">Step 2</div>
-            <div class="step-title">Canonical analytics & ML</div>
-            <div class="step-body">Computes RFM quintiles, 7 behavioral segments, monthly cohort retention, Logistic Regression baseline, XGBoost, and live SHAP attributions.</div>
-        </div>""", unsafe_allow_html=True)
-    with c3:
-        st.markdown("""
-        <div class="feature-card">
-            <div class="step-num">Step 3</div>
-            <div class="step-title">Act & export safely</div>
-            <div class="step-body">Filter segments across every view, simulate churn risk in real time, and export PII-free Excel/CSV/JSON artifacts straight from your session.</div>
-        </div>""", unsafe_allow_html=True)
+
+    left, right = st.columns([1.45, 1], gap="large")
+    with left:
+        st.markdown(
+            '<h1 class="cover-headline">Know which customers leave <em>before</em> the quarter ends.</h1>'
+            '<p class="cover-lead">'
+            'A reconciled retention ledger combining canonical RFM segmentation, monthly cohort decay, '
+            'statistical validation, and a leak-free 90-day forward churn model.'
+            '</p>',
+            unsafe_allow_html=True,
+        )
+        if db_ready:
+            b1, b2, b3 = st.columns([1.25, 1.15, 1.1])
+            with b1:
+                if st.button("Connect PostgreSQL", type="primary", width="stretch"):
+                    _go("loading", mode="postgres")
+            with b2:
+                if st.button("Explore Demo", width="stretch"):
+                    _go("loading", mode="demo")
+            with b3:
+                if st.button("Upload Ledger", width="stretch"):
+                    _go("upload", mode="upload")
+        else:
+            b1, b2, _ = st.columns([1.2, 1.2, 1.2])
+            with b1:
+                if st.button("Explore Demo", type="primary", width="stretch"):
+                    _go("loading", mode="demo")
+            with b2:
+                if st.button("Upload Ledger", width="stretch"):
+                    _go("upload", mode="upload")
+
+    with right:
+        st.markdown(
+            '<div class="spec-panel">'
+            '<div class="spec-panel-head">System Specification</div>'
+            '<div class="spec-row"><span class="spec-key">Predictive target</span><span class="spec-val">90d forward churn</span></div>'
+            '<div class="spec-row"><span class="spec-key">Model pair</span><span class="spec-val">LogReg vs. XGBoost</span></div>'
+            '<div class="spec-row"><span class="spec-key">Explainability</span><span class="spec-val">Live SHAP · 11 features</span></div>'
+            '<div class="spec-row"><span class="spec-key">Segmentation</span><span class="spec-val">7 canonical RFM tiers</span></div>'
+            '<div class="spec-row"><span class="spec-key">Validation</span><span class="spec-val">SQL ↔ Pandas · Wilson CI</span></div>'
+            '<div class="spec-row"><span class="spec-key">Privacy policy</span><span class="spec-val">No PII in ML or UI</span></div>'
+            '</div>',
+            unsafe_allow_html=True,
+        )
 
     st.markdown(
-        "<p style='text-align:center; font-size:0.78rem; color:#94A3B8; margin-top:2.8rem;'>"
-        "Retention BI V1 · PostgreSQL + Pandas + XGBoost + SHAP + Altair · No PII surfaced in UI or exports</p>",
+        '<div class="wf-grid">'
+        '<div class="wf-col">'
+        '<div class="wf-num">01 / INGEST</div>'
+        '<div class="wf-title">Clean ledger input</div>'
+        '<div class="wf-body">Runs out of the box on the seed-42 synthetic dataset, connects to PostgreSQL via DATABASE_URL, or validates your own CSV/Excel file.</div>'
+        '</div>'
+        '<div class="wf-col">'
+        '<div class="wf-num">02 / DIAGNOSE</div>'
+        '<div class="wf-title">Leak-free forecasting</div>'
+        '<div class="wf-body">Computes features strictly before the cutoff date, evaluates future 90-day churn on held-out accounts, and attributes risk via SHAP.</div>'
+        '</div>'
+        '<div class="wf-col">'
+        '<div class="wf-num">03 / ACT</div>'
+        '<div class="wf-title">Prioritize & export</div>'
+        '<div class="wf-body">Filter segments across every chart, stress-test customer profiles in the simulator, and export PII-free Excel/CSV/JSON artifacts.</div>'
+        '</div>'
+        '</div>',
         unsafe_allow_html=True,
     )
 
@@ -611,15 +920,18 @@ def render_welcome():
 # SCREEN: UPLOAD
 # ---------------------------------------------------------------------------
 def render_upload():
-    _, center, _ = st.columns([1, 2.2, 1])
+    _, center, _ = st.columns([0.9, 2.2, 0.9])
     with center:
-        if st.button("← Back"):
+        if st.button("← Back to cover"):
             _go("welcome")
 
-        st.markdown("## Upload your transaction data")
-        st.write("Upload a CSV or Excel file containing all six canonical columns below.")
-        st.code(", ".join(TRANSACTION_COLUMNS), language="text")
+        _page_header(
+            "DATA INGESTION · CSV / EXCEL",
+            "Upload your transaction ledger",
+            "Files are cleaned in memory, validated against the six canonical columns, and never persisted to disk.",
+        )
 
+        st.code(", ".join(TRANSACTION_COLUMNS), language="text")
         st.download_button(
             "Download sample CSV template",
             SAMPLE_CSV.encode("utf-8"),
@@ -630,25 +942,21 @@ def render_upload():
         snapshot = st.date_input(
             "Snapshot date",
             value=DEFAULT_SNAPSHOT.date(),
-            help="Reference date used to calculate Recency (days since last purchase).",
+            help="Reference date for Recency and the end of the 90-day forward outcome window.",
         )
-
-        uploaded = st.file_uploader(
-            "Drop a .csv, .xlsx, or .xls file",
-            type=["csv", "xlsx", "xls"],
-        )
+        uploaded = st.file_uploader("Select a .csv, .xlsx, or .xls file", type=["csv", "xlsx", "xls"])
 
         if uploaded is not None:
-            if st.button("Run Analysis", type="primary", use_container_width=True):
+            if st.button("Run Analysis", type="primary", width="stretch"):
                 st.session_state["_upload_bytes"] = uploaded.read()
                 st.session_state["_upload_name"] = uploaded.name
                 st.session_state["_upload_snapshot"] = snapshot.strftime("%Y-%m-%d")
-                _go("loading", mode="upload", load_error=None)
+                _go("loading", mode="upload")
 
         st.divider()
-        st.caption("Prefer not to upload a file right now?")
-        if st.button("Try Demo Dataset instead"):
-            _go("loading", mode="demo", load_error=None)
+        st.caption("No file handy? Open the built-in synthetic ledger instead.")
+        if st.button("Explore Demo Dataset"):
+            _go("loading", mode="demo")
 
 
 # ---------------------------------------------------------------------------
@@ -656,39 +964,44 @@ def render_upload():
 # ---------------------------------------------------------------------------
 def render_loading():
     mode = st.session_state["mode"]
-    progress = st.progress(10, text="Loading transaction dataset…")
+    st.markdown(
+        '<div class="page-eyebrow">PREPARING WORKSPACE</div>'
+        '<h1 class="page-title">Building the retention ledger…</h1>',
+        unsafe_allow_html=True,
+    )
+    progress = st.progress(15, text="Loading transaction records…")
 
     try:
         if mode == "postgres":
             snapshot = st.session_state.get("snapshot_date", DEFAULT_SNAPSHOT.strftime("%Y-%m-%d"))
-            progress.progress(40, text="Querying PostgreSQL RFM, cohorts, and transactions…")
+            progress.progress(45, text="Querying PostgreSQL RFM, cohorts, and transactions…")
             tx, rfm, cohort, model_res, model_error, cleaning = load_postgres_workspace(snapshot)
-            source_label = f"PostgreSQL · {len(rfm):,} customers"
+            source_label = f"PostgreSQL · {len(rfm):,} accounts"
         elif mode == "upload":
             raw_bytes = st.session_state.get("_upload_bytes")
             name = st.session_state.get("_upload_name", "upload.csv")
             snapshot = st.session_state.get("_upload_snapshot", DEFAULT_SNAPSHOT.strftime("%Y-%m-%d"))
             if not raw_bytes:
                 raise ValueError("No uploaded file found in session. Please upload again.")
-            progress.progress(40, text=f"Cleaning and validating {name}…")
+            progress.progress(45, text=f"Cleaning and validating {name}…")
             tx, rfm, cohort, model_res, model_error, cleaning = load_upload_workspace(raw_bytes, name, snapshot)
-            source_label = f"{name} · {len(rfm):,} customers"
+            source_label = f"{name} · {len(rfm):,} accounts"
         else:
             snapshot = DEFAULT_SNAPSHOT.strftime("%Y-%m-%d")
-            progress.progress(40, text="Running RFM, cohorts, XGBoost, and SHAP on demo dataset…")
+            progress.progress(45, text="Training 90-day forward churn model and SHAP attributions…")
             tx, rfm, cohort, model_res, model_error, cleaning = load_demo_workspace(snapshot)
-            source_label = f"Synthetic demo · {len(rfm):,} customers"
-        progress.progress(100, text="Ready.")
+            source_label = f"Synthetic demo · {len(rfm):,} accounts"
+        progress.progress(100, text="Done.")
     except Exception as exc:
         progress.empty()
         st.error(f"Could not load data: {exc}")
         c1, c2 = st.columns(2)
         with c1:
-            if st.button("← Back to Welcome", use_container_width=True):
+            if st.button("← Back to cover", width="stretch"):
                 _reset_workspace()
         with c2:
-            if mode != "demo" and st.button("Use Demo Dataset instead", type="primary", use_container_width=True):
-                _go("loading", mode="demo", load_error=None)
+            if mode != "demo" and st.button("Open Demo Dataset instead", type="primary", width="stretch"):
+                _go("loading", mode="demo")
         return
 
     st.session_state.update({
@@ -706,110 +1019,120 @@ def render_loading():
 
 
 # ---------------------------------------------------------------------------
-# SIDEBAR NAVIGATION & GLOBAL FILTERS
+# SIDEBAR RAIL
 # ---------------------------------------------------------------------------
 def render_sidebar():
     with st.sidebar:
-        st.markdown(
-            "<div style='font-family:Outfit,sans-serif; font-size:1.15rem; font-weight:700; "
-            "letter-spacing:-0.02em; color:#0F172A; padding-top:0.25rem;'>"
-            "◈ Retention<span style='color:#0F766E;'>OS</span></div>",
-            unsafe_allow_html=True,
-        )
-        st.markdown(_source_badge(st.session_state["mode"]), unsafe_allow_html=True)
-        st.caption(f"{st.session_state['source_label']} · Snapshot {st.session_state['snapshot_date']}")
+        st.markdown('<div class="rail-brand">Retention<span>OS</span></div>', unsafe_allow_html=True)
+        st.markdown(_rail_badge(st.session_state["mode"]), unsafe_allow_html=True)
+        st.caption(f"{st.session_state['source_label']}\nSnapshot {st.session_state['snapshot_date']}")
 
         st.divider()
-
+        st.markdown(
+            "<div style='font-family:JetBrains Mono,monospace;font-size:0.64rem;letter-spacing:0.1em;"
+            "text-transform:uppercase;color:#78716C;margin-bottom:0.4rem;'>Sections</div>",
+            unsafe_allow_html=True,
+        )
         pages = [
-            ("overview", "Overview"),
-            ("segments", "Customer Segments"),
-            ("churn", "Churn AI"),
-            ("cohort", "Cohort Retention"),
-            ("pipeline", "Data Pipeline"),
+            ("overview", "01  Overview"),
+            ("segments", "02  Segments"),
+            ("churn",    "03  Churn Forecast"),
+            ("cohort",   "04  Cohort Retention"),
+            ("pipeline", "05  Pipeline & Exports"),
         ]
         current = st.session_state["nav"]
         for key, label in pages:
-            btn_type = "primary" if current == key else "secondary"
-            if st.button(label, key=f"nav_{key}", type=btn_type, use_container_width=True):
+            if st.button(label, key=f"nav_{key}", type=("primary" if current == key else "secondary"), width="stretch"):
                 _nav(key)
 
         st.divider()
-        st.markdown("**Global Filters**")
+        st.markdown(
+            "<div style='font-family:JetBrains Mono,monospace;font-size:0.64rem;letter-spacing:0.1em;"
+            "text-transform:uppercase;color:#78716C;margin-bottom:0.35rem;'>Filters</div>",
+            unsafe_allow_html=True,
+        )
         selected_segs = st.multiselect(
-            "Segments",
+            "RFM Segments",
             SEGMENT_ORDER,
             default=SEGMENT_ORDER,
-            placeholder="All segments",
+            placeholder="Select segments…",
         )
         selected_tiers = st.multiselect(
-            "Risk tier",
+            "Risk Tier",
             ["Low", "Medium", "High"],
             default=["Low", "Medium", "High"],
-            placeholder="All risk tiers",
+            placeholder="Select risk tiers…",
         )
 
         st.divider()
-        if st.button("← Start over", use_container_width=True):
+        if st.button("← Reset session", width="stretch"):
             _reset_workspace()
 
         return selected_segs, selected_tiers
 
 
 # ---------------------------------------------------------------------------
-# WORKSPACE PAGE: OVERVIEW
+# PAGE 01: OVERVIEW
 # ---------------------------------------------------------------------------
 def page_overview(filtered_rfm, filtered_tx, full_rfm, mode):
-    st.markdown(_source_badge(mode), unsafe_allow_html=True)
-    st.markdown("## Executive Overview")
-    filter_note = (
-        f"Filtered to **{len(filtered_rfm):,}** of **{len(full_rfm):,}** customers."
-        if len(filtered_rfm) != len(full_rfm)
-        else f"Portfolio snapshot across **{len(full_rfm):,}** active customers."
-    )
-    st.caption(filter_note)
-
     metrics = kpis(filtered_rfm)
     at_risk_count = int(filtered_rfm["Segment"].isin(["At Risk", "Can't Lose Them"]).sum())
     rar = metrics["revenue_at_risk"]
+    champs_rev = float(filtered_rfm.loc[filtered_rfm["Segment"] == "Champions", "Monetary"].sum())
+    champ_share = champs_rev / metrics["revenue"] if metrics["revenue"] else 0.0
+    rar_share = rar / metrics["revenue"] if metrics["revenue"] else 0.0
 
-    st.markdown(
-        f'<div class="alert-bar"><b>Revenue at risk:</b> {at_risk_count:,} accounts in '
-        f'<i>At Risk</i> and <i>Can\'t Lose Them</i> represent <b>{_fmt_usd(rar)}</b> '
-        f'in active revenue exposure.</div>',
-        unsafe_allow_html=True,
+    filter_tag = "FILTERED VIEW" if len(filtered_rfm) != len(full_rfm) else "FULL PORTFOLIO"
+    _page_header(
+        f"SECTION 01 · {filter_tag} · {mode.upper()}",
+        "Executive Overview",
+        f"Across {len(filtered_rfm):,} accounts and {len(filtered_tx):,} orders, Champions generate "
+        f"{champ_share:.1%} of gross revenue while {at_risk_count:,} recoverable accounts hold "
+        f"${rar:,.0f} ({rar_share:.1%}) at risk.",
     )
 
-    st.markdown("**Financial Health**")
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Gross Revenue", _fmt_usd(metrics["revenue"]), f"{len(filtered_tx):,} orders")
-    k2.metric("Active Customers", _fmt_num(metrics["customers"]))
-    k3.metric("Avg Order Value", f"${metrics['aov']:,.2f}")
-    k4.metric("Customer LTV", f"${metrics['ltv']:,.2f}")
+    if at_risk_count:
+        st.markdown(
+            f'<div class="ledger-notice"><b>Exposure alert:</b> {at_risk_count:,} accounts in '
+            f'<i>At Risk</i> and <i>Can\'t Lose Them</i> represent <b>${rar:,.2f}</b> in historical '
+            f'spend requiring win-back triage.</div>',
+            unsafe_allow_html=True,
+        )
 
-    st.markdown("**Retention & Churn**")
-    r1, r2, r3 = st.columns(3)
-    r1.metric("Churn Rate", _fmt_pct(metrics["churn_rate"]), "eligible repeat buyers (F ≥ 2)")
-    r2.metric("Repeat Purchase Rate", _fmt_pct(metrics["repeat_purchase_rate"]))
-    champs_rev = float(filtered_rfm.loc[filtered_rfm["Segment"] == "Champions", "Monetary"].sum())
-    share = champs_rev / metrics["revenue"] if metrics["revenue"] else 0.0
-    r3.metric("Champions Revenue", _fmt_usd(champs_rev), f"{share:.0%} of filtered GMV")
+    _kpi_strip([
+        ("Gross Revenue", f"${metrics['revenue']:,.0f}", f"{len(filtered_tx):,} distinct orders", ""),
+        ("Active Accounts", f"{metrics['customers']:,}", f"of {len(full_rfm):,} total", ""),
+        ("Avg Order Value", f"${metrics['aov']:,.2f}", "revenue / orders", ""),
+        ("Customer LTV", f"${metrics['ltv']:,.2f}", "mean historical spend", ""),
+    ])
+    _kpi_strip([
+        ("90d Inactivity Rate", f"{metrics['churn_rate']:.1%}", "eligible repeat buyers (F ≥ 2)", "neg"),
+        ("Repeat Purchase Rate", f"{metrics['repeat_purchase_rate']:.1%}", "customers with 2+ orders", "pos"),
+        ("Champions Revenue", f"${champs_rev:,.0f}", f"{champ_share:.1%} share of GMV", "pos"),
+        ("Revenue at Risk", f"${rar:,.0f}", f"{at_risk_count:,} accounts flagged", "warn"),
+    ])
 
-    st.divider()
+    st.markdown("<div style='height:0.6rem'></div>", unsafe_allow_html=True)
+    c1, c2 = st.columns([1.05, 1], gap="large")
 
-    c1, c2 = st.columns(2)
     with c1:
-        st.markdown("**Revenue by Segment**")
         seg_df = filtered_rfm.groupby("Segment", as_index=False).agg(
             Revenue=("Monetary", "sum"),
             Customers=("customer_id", "count"),
         )
-        chart = (
+        top_seg = seg_df.sort_values("Revenue", ascending=False).iloc[0]
+        st.markdown('<div class="sec-head">Revenue by RFM segment</div>', unsafe_allow_html=True)
+        st.markdown(
+            f'<div class="sec-note">{top_seg["Segment"]} leads with ${top_seg["Revenue"]:,.0f} '
+            f'across {int(top_seg["Customers"]):,} accounts.</div>',
+            unsafe_allow_html=True,
+        )
+        bar = _apply_editorial_chart(
             alt.Chart(seg_df)
-            .mark_bar(cornerRadiusEnd=5)
+            .mark_bar(cornerRadiusEnd=2, height=22)
             .encode(
-                x=alt.X("Revenue:Q", title="Revenue ($)", axis=alt.Axis(format="$,.0f")),
-                y=alt.Y("Segment:N", sort=SEGMENT_ORDER, title=""),
+                x=alt.X("Revenue:Q", title=None, axis=alt.Axis(format="$,.0f")),
+                y=alt.Y("Segment:N", sort=SEGMENT_ORDER, title=None),
                 color=alt.Color(
                     "Segment:N",
                     scale=alt.Scale(
@@ -824,13 +1147,11 @@ def page_overview(filtered_rfm, filtered_tx, full_rfm, mode):
                     alt.Tooltip("Customers:Q", format=","),
                 ],
             )
-            .properties(height=290)
-            .configure_view(strokeWidth=0)
+            .properties(height=295)
         )
-        st.altair_chart(chart, use_container_width=True)
+        st.altair_chart(bar, width="stretch")
 
     with c2:
-        st.markdown("**Monthly Revenue Trend**")
         tx_m = filtered_tx.copy()
         tx_m["month"] = pd.to_datetime(tx_m["transaction_date"]).dt.to_period("M").astype(str)
         mrr = (
@@ -838,50 +1159,62 @@ def page_overview(filtered_rfm, filtered_tx, full_rfm, mode):
             .agg(Revenue=("order_amount", "sum"), Orders=("transaction_id", "nunique"))
             .sort_values("month")
         )
-        line = (
+        peak = mrr.loc[mrr["Revenue"].idxmax()]
+        st.markdown('<div class="sec-head">Monthly revenue trajectory</div>', unsafe_allow_html=True)
+        st.markdown(
+            f'<div class="sec-note">Peaked at ${peak["Revenue"]:,.0f} in {peak["month"]} '
+            f'({int(peak["Orders"]):,} orders); final month may be partial.</div>',
+            unsafe_allow_html=True,
+        )
+        line = _apply_editorial_chart(
             alt.Chart(mrr)
             .mark_area(
-                line={"color": "#0F766E", "strokeWidth": 2.2},
+                line={"color": INK, "strokeWidth": 1.8},
                 color=alt.Gradient(
                     gradient="linear",
                     stops=[
-                        alt.GradientStop(color="rgba(15, 118, 110, 0.22)", offset=0),
-                        alt.GradientStop(color="rgba(15, 118, 110, 0.0)", offset=1),
+                        alt.GradientStop(color="rgba(20, 20, 19, 0.12)", offset=0),
+                        alt.GradientStop(color="rgba(20, 20, 19, 0.0)", offset=1),
                     ],
                     x1=1, x2=1, y1=1, y2=0,
                 ),
             )
             .encode(
-                x=alt.X("month:N", title="Month", axis=alt.Axis(labelAngle=-35)),
-                y=alt.Y("Revenue:Q", title="Revenue ($)", axis=alt.Axis(format="$,.0f")),
+                x=alt.X("month:N", title=None, axis=alt.Axis(labelAngle=-35)),
+                y=alt.Y("Revenue:Q", title=None, axis=alt.Axis(format="$,.0f")),
                 tooltip=[
                     "month:N",
                     alt.Tooltip("Revenue:Q", format="$,.2f"),
                     alt.Tooltip("Orders:Q", format=","),
                 ],
             )
-            .properties(height=290)
-            .configure_view(strokeWidth=0)
+            .properties(height=295)
         )
-        st.altair_chart(line, use_container_width=True)
+        st.altair_chart(line, width="stretch")
 
 
 # ---------------------------------------------------------------------------
-# WORKSPACE PAGE: CUSTOMER SEGMENTS
+# PAGE 02: SEGMENTS
 # ---------------------------------------------------------------------------
 def page_segments(filtered_rfm):
-    st.markdown("## Customer Segments")
-    st.caption(
-        "Canonical RFM quintile segmentation (lower Recency = higher R score; higher Frequency/Monetary = higher F/M scores)."
+    _page_header(
+        "SECTION 02 · BEHAVIORAL CLUSTERING",
+        "Customer Segments",
+        "Every customer is ranked into quintiles (lower Recency = higher R score; higher Frequency/Monetary = higher F/M) and mapped to one of seven canonical segments.",
     )
 
-    scatter = (
+    st.markdown('<div class="sec-head">Recency vs. frequency landscape (bubble area = spend)</div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="sec-note">High-value defection sits in the bottom-right quadrant: elevated order history with long days since last purchase.</div>',
+        unsafe_allow_html=True,
+    )
+    scatter = _apply_editorial_chart(
         alt.Chart(filtered_rfm)
-        .mark_circle(opacity=0.68)
+        .mark_circle(opacity=0.65, stroke=SURFACE, strokeWidth=0.4)
         .encode(
             x=alt.X("Recency:Q", title="Recency (days since last order)", scale=alt.Scale(zero=False)),
-            y=alt.Y("Frequency:Q", title="Frequency (orders)", scale=alt.Scale(zero=False)),
-            size=alt.Size("Monetary:Q", scale=alt.Scale(range=[24, 520]), legend=None),
+            y=alt.Y("Frequency:Q", title="Frequency (distinct orders)", scale=alt.Scale(zero=False)),
+            size=alt.Size("Monetary:Q", scale=alt.Scale(range=[22, 460]), legend=None),
             color=alt.Color(
                 "Segment:N",
                 scale=alt.Scale(
@@ -897,17 +1230,16 @@ def page_segments(filtered_rfm):
                 alt.Tooltip("Recency:Q", title="Recency (d)"),
                 alt.Tooltip("Frequency:Q", title="Orders"),
                 alt.Tooltip("Monetary:Q", title="Spend", format="$,.2f"),
-                alt.Tooltip("ChurnProbability:Q", title="Churn prob", format=".1%"),
+                alt.Tooltip("ChurnProbability:Q", title="Churn risk", format=".1%"),
             ],
         )
-        .properties(height=380)
+        .properties(height=360)
         .interactive()
-        .configure_view(strokeWidth=0)
     )
-    st.altair_chart(scatter, use_container_width=True)
+    st.altair_chart(scatter, width="stretch")
 
     st.divider()
-    st.markdown("**Segment Performance & Playbooks**")
+    st.markdown('<div class="sec-head">Segment ledger & retention playbooks</div>', unsafe_allow_html=True)
     total_rev = filtered_rfm["Monetary"].sum()
     matrix = filtered_rfm.groupby("Segment", as_index=False).agg(
         Customers=("customer_id", "count"),
@@ -915,45 +1247,57 @@ def page_segments(filtered_rfm):
         Avg_Recency=("Recency", "mean"),
         Avg_Orders=("Frequency", "mean"),
         Avg_Spend=("Monetary", "mean"),
+        Avg_Risk=("ChurnProbability", "mean"),
     )
-    matrix["% of Base"] = matrix["Customers"] / len(filtered_rfm)
-    matrix["% of Revenue"] = matrix["Revenue"] / total_rev if total_rev else 0.0
+    matrix["Share_Rev"] = matrix["Revenue"] / total_rev if total_rev else 0.0
     matrix["Playbook"] = matrix["Segment"].map(PLAYBOOKS)
     order_map = {s: i for i, s in enumerate(SEGMENT_ORDER)}
     matrix = matrix.sort_values("Segment", key=lambda col: col.map(order_map))
 
     st.dataframe(
-        matrix.style.format({
-            "Revenue": "${:,.2f}",
-            "Avg_Spend": "${:,.2f}",
-            "Avg_Recency": "{:.0f}d",
-            "Avg_Orders": "{:.1f}",
-            "% of Base": "{:.1%}",
-            "% of Revenue": "{:.1%}",
-        }),
-        use_container_width=True,
+        matrix,
+        width="stretch",
         hide_index=True,
+        column_config={
+            "Segment": st.column_config.TextColumn("Segment"),
+            "Customers": st.column_config.NumberColumn("Accounts", format="%d"),
+            "Revenue": st.column_config.NumberColumn("Revenue", format="$%.2f"),
+            "Share_Rev": st.column_config.ProgressColumn("Rev Share", format="%.1f%%", min_value=0.0, max_value=1.0),
+            "Avg_Recency": st.column_config.NumberColumn("Avg R (d)", format="%.0f"),
+            "Avg_Orders": st.column_config.NumberColumn("Avg F", format="%.1f"),
+            "Avg_Spend": st.column_config.NumberColumn("Avg LTV", format="$%.2f"),
+            "Avg_Risk": st.column_config.ProgressColumn("Mean Risk", format="%.0f%%", min_value=0.0, max_value=1.0),
+            "Playbook": st.column_config.TextColumn("Recommended Action"),
+        },
     )
 
     st.divider()
-    st.markdown(f"**Customer Directory (No PII)** — {len(filtered_rfm):,} customers")
-    cols = ["customer_id", "Recency", "Frequency", "Monetary", "RFM_Score", "Segment", "ChurnProbability", "RiskTier"]
+    st.markdown(f'<div class="sec-head">Customer directory · no PII ({len(filtered_rfm):,} rows)</div>', unsafe_allow_html=True)
+    cols = ["customer_id", "Segment", "RFM_Score", "Recency", "Frequency", "Monetary", "ChurnProbability", "RiskTier"]
     cols_present = [c for c in cols if c in filtered_rfm.columns]
     st.dataframe(
-        filtered_rfm[cols_present]
-        .sort_values("Monetary", ascending=False)
-        .style.format({"Monetary": "${:,.2f}", "ChurnProbability": "{:.1%}"}),
-        use_container_width=True,
+        filtered_rfm[cols_present].sort_values("Monetary", ascending=False),
+        width="stretch",
         hide_index=True,
+        column_config={
+            "customer_id": st.column_config.NumberColumn("Customer ID", format="%d"),
+            "RFM_Score": st.column_config.TextColumn("RFM"),
+            "Recency": st.column_config.NumberColumn("Recency (d)", format="%d"),
+            "Frequency": st.column_config.NumberColumn("Orders", format="%d"),
+            "Monetary": st.column_config.NumberColumn("Spend", format="$%.2f"),
+            "ChurnProbability": st.column_config.ProgressColumn("90d Churn Risk", min_value=0.0, max_value=1.0, format="%.1f%%"),
+            "RiskTier": st.column_config.TextColumn("Tier"),
+        },
     )
 
-    d1, d2 = st.columns([1, 1])
+    d1, d2, _ = st.columns([1, 1.2, 2])
     with d1:
         st.download_button(
-            "Export Filtered CSV",
+            "Export CSV",
             filtered_rfm[cols_present].to_csv(index=False).encode("utf-8"),
             "customer_segments_filtered.csv",
             "text/csv",
+            width="stretch",
         )
     with d2:
         st.download_button(
@@ -961,163 +1305,237 @@ def page_segments(filtered_rfm):
             _segments_excel_bytes(filtered_rfm),
             "customer_segments.xlsx",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            width="stretch",
         )
 
 
 # ---------------------------------------------------------------------------
-# WORKSPACE PAGE: CHURN AI
+# PAGE 03: CHURN FORECAST (TEMPORAL LEAK-FREE V1.1)
 # ---------------------------------------------------------------------------
 def page_churn(filtered_rfm, full_rfm, model_res, model_error):
-    st.markdown("## Churn AI")
-    st.caption(
-        "XGBoost primary classifier benchmarked against Logistic Regression on identical stratified splits (no PII features)."
-    )
+    is_temporal = bool(model_res and model_res.get("training_mode") == "temporal_forward")
+    mode_tag = "LEAK-FREE TEMPORAL MODEL" if is_temporal else "SNAPSHOT FALLBACK"
+
+    if model_res and "xgboost" in model_res and "error" not in model_res["xgboost"]:
+        xgb = model_res["xgboost"]
+        base = model_res["baseline"]
+        delta_auc = xgb["roc_auc"] - base["roc_auc"]
+        insight = (
+            f"XGBoost achieves {xgb['roc_auc']:.3f} held-out ROC-AUC vs. {base['roc_auc']:.3f} "
+            f"for Logistic Regression ({delta_auc:+.3f} lift) on strictly past behavioral features."
+        )
+    else:
+        insight = model_error or "Model output is unavailable for the loaded dataset."
+
+    _page_header(f"SECTION 03 · {mode_tag}", "90-Day Churn Forecast", insight)
+
+    if model_res and "window" in model_res:
+        win = model_res["window"]
+        if is_temporal:
+            st.markdown(
+                f'<div class="window-strip">'
+                f'<div><div class="win-block-tag">Observation Window (Features Only)</div>'
+                f'<div class="win-block-main">Orders ≤ {win["cutoff_date"]} · {win["eligible_customers"]:,} repeat buyers (F ≥ {win["min_frequency"]})</div></div>'
+                f'<div class="win-arrow">→</div>'
+                f'<div><div class="win-block-tag">Outcome Window (Churn Target)</div>'
+                f'<div class="win-block-main">Next {win["horizon_days"]}d through {win["snapshot_date"]}</div></div>'
+                f'</div>',
+                unsafe_allow_html=True,
+            )
+        else:
+            st.warning(win.get("note", "Temporal split fell back to snapshot rule."))
 
     if model_res and "xgboost" in model_res and "error" not in model_res["xgboost"]:
         xgb = model_res["xgboost"]
         base = model_res["baseline"]
         imb = model_res["imbalance"]
-        thresh = model_res.get("threshold", base.get("threshold", 0.5))
-        thresh_src = model_res.get("threshold_source", "oof")
+        thresh = model_res.get("threshold", 0.5)
+        st.markdown('<div class="sec-head">Model comparison on held-out test set</div>', unsafe_allow_html=True)
+        st.markdown(
+            f'<div class="sec-note">Identical 80/20 stratified split (seed 42) · imbalance {imb["ratio_negative_to_positive"]:.2f}:1 · '
+            f'decision threshold <b>{thresh:.3f}</b> selected from {model_res.get("threshold_source", "oof").replace("_", " ")}.</div>',
+            unsafe_allow_html=True,
+        )
 
-        st.markdown("**Model Governance (Full Evaluation Split)**")
-        m1, m2, m3, m4 = st.columns(4)
-        xgb_cv = xgb.get("cv_roc_auc")
-        base_cv = base.get("cv_roc_auc")
-        m1.metric(
-            "XGBoost ROC-AUC",
-            f"{xgb['roc_auc']:.4f}",
-            f"CV {xgb_cv['mean']:.4f}" if xgb_cv else f"P {xgb['precision']:.0%} · R {xgb['recall']:.0%}",
+        def _cm_str(cm):
+            return f"TN {cm[0][0]} · FP {cm[0][1]} · FN {cm[1][0]} · TP {cm[1][1]}" if len(cm) == 2 else str(cm)
+
+        comp_df = pd.DataFrame([
+            {
+                "Model": "Logistic Regression (Baseline)",
+                "Test_AUC": base["roc_auc"],
+                "CV_AUC": f"{base['cv_roc_auc']['mean']:.3f} ± {base['cv_roc_auc']['std']:.3f}" if base.get("cv_roc_auc") else "—",
+                "AP": base["average_precision"],
+                "Precision": base["precision"],
+                "Recall": base["recall"],
+                "Confusion": _cm_str(base["confusion_matrix"]),
+            },
+            {
+                "Model": "XGBoost (Primary)",
+                "Test_AUC": xgb["roc_auc"],
+                "CV_AUC": f"{xgb['cv_roc_auc']['mean']:.3f} ± {xgb['cv_roc_auc']['std']:.3f}" if xgb.get("cv_roc_auc") else "—",
+                "AP": xgb["average_precision"],
+                "Precision": xgb["precision"],
+                "Recall": xgb["recall"],
+                "Confusion": _cm_str(xgb["confusion_matrix"]),
+            },
+        ])
+        st.dataframe(
+            comp_df,
+            width="stretch",
+            hide_index=True,
+            column_config={
+                "Test_AUC": st.column_config.NumberColumn("Test ROC-AUC", format="%.4f"),
+                "CV_AUC": st.column_config.TextColumn("5-Fold CV AUC"),
+                "AP": st.column_config.NumberColumn("Avg Precision", format="%.4f"),
+                "Precision": st.column_config.NumberColumn("Precision", format="%.1%"),
+                "Recall": st.column_config.NumberColumn("Recall", format="%.1%"),
+                "Confusion": st.column_config.TextColumn("Confusion Matrix"),
+            },
         )
-        m2.metric(
-            "Baseline ROC-AUC",
-            f"{base['roc_auc']:.4f}",
-            f"CV {base_cv['mean']:.4f}" if base_cv else "Logistic Regression",
+        st.markdown(
+            f'<div class="ledger-note"><b>Methodology note:</b> {model_res.get("leakage_note", "")} '
+            f'Repeat buyers (F ≥ 2) are the model-eligible training cohort; single-order buyers are scored cautiously.</div>',
+            unsafe_allow_html=True,
         )
-        m3.metric(
-            "Imbalance Ratio",
-            f"{imb['ratio_negative_to_positive']:.2f} : 1",
-            "class_weight / scale_pos_weight",
-        )
-        m4.metric(
-            "Decision Threshold",
-            f"{thresh:.3f}",
-            thresh_src.replace("_", " "),
-        )
-        st.info(f"**V1 Model Limitation:** {LEAKAGE_NOTE}")
-    else:
-        st.warning(model_error or "Churn model is unavailable for this dataset.")
 
     st.divider()
-    st.markdown("**Live Churn Simulator**")
-    st.caption("Adjust behavioral inputs to query the trained XGBoost model using real dataset quintile edges.")
+    st.markdown('<div class="sec-head">Interactive customer risk simulator</div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="sec-note">Queries the trained XGBoost pipeline directly using dataset quintile boundaries and all 11 behavioral features.</div>',
+        unsafe_allow_html=True,
+    )
 
     has_xgb = bool(model_res and "models" in model_res and "xgboost" in model_res["models"])
-    s1, s2 = st.columns([1.1, 1])
+    s1, s2 = st.columns([1.15, 1], gap="large")
     with s1:
-        max_r = max(300, int(full_rfm["Recency"].max()))
+        max_r = max(240, int(full_rfm["Recency"].max()))
         max_f = max(25, int(full_rfm["Frequency"].max()))
         max_m = max(3000, int(full_rfm["Monetary"].max()))
-        sim_r = st.slider("Recency (days since last order)", 0, max_r, min(75, max_r))
-        sim_f = st.slider("Frequency (total orders)", 1, max_f, min(4, max_f))
-        sim_m = st.slider("Monetary (total spend $)", 10, max_m, min(450, max_m), step=10)
-        sim_gap = st.slider("Avg days between orders", 0, 180, 30)
+        c_a, c_b = st.columns(2)
+        with c_a:
+            sim_r = st.slider("Recency (days since order)", 0, max_r, min(45, max_r))
+            sim_f = st.slider("Frequency (orders)", 1, max_f, min(5, max_f))
+            sim_cats = st.slider("Distinct categories", 1, 6, 3)
+        with c_b:
+            sim_m = st.slider("Total spend ($)", 10, max_m, min(520, max_m), step=10)
+            sim_gap = st.slider("Avg days between orders", 0, 180, 28)
+            sim_tenure = st.slider("Tenure (days)", 1, 540, 210)
 
     with s2:
-        r_sc = _quantile_score(sim_r, full_rfm["Recency"], higher_is_better=False)
-        f_sc = _quantile_score(sim_f, full_rfm["Frequency"], higher_is_better=True)
-        m_sc = _quantile_score(sim_m, full_rfm["Monetary"], higher_is_better=True)
-        sim_input = pd.DataFrame([{
-            "Recency": sim_r,
-            "Frequency": sim_f,
-            "Monetary": sim_m,
-            "avg_order_value": sim_m / sim_f,
-            "purchase_interval_avg": 0.0 if sim_f == 1 else float(sim_gap),
-            "R_score": r_sc,
-            "F_score": f_sc,
-            "M_score": m_sc,
-        }])[FEATURE_COLUMNS]
-
         if has_xgb:
-            prob = float(model_res["models"]["xgboost"].predict_proba(sim_input)[0, 1])
+            r_sc = _quantile_score(sim_r, full_rfm["Recency"], higher_is_better=False)
+            f_sc = _quantile_score(sim_f, full_rfm["Frequency"], higher_is_better=True)
+            m_sc = _quantile_score(sim_m, full_rfm["Monetary"], higher_is_better=True)
+            sim_aov = sim_m / sim_f
+            eff_gap = 0.0 if sim_f == 1 else float(sim_gap)
+            eff_tenure = max(float(sim_tenure), float(sim_r))
+            order_rate = sim_f / max(eff_tenure / 30.0, 1.0)
+
+            sim_row = pd.DataFrame([{
+                "Recency": sim_r,
+                "Frequency": sim_f,
+                "Monetary": sim_m,
+                "avg_order_value": sim_aov,
+                "purchase_interval_avg": eff_gap,
+                "tenure_days": eff_tenure,
+                "order_rate_per_month": order_rate,
+                "category_count": float(sim_cats),
+                "R_score": r_sc,
+                "F_score": f_sc,
+                "M_score": m_sc,
+            }])[FEATURE_COLUMNS]
+
+            prob = float(model_res["models"]["xgboost"].predict_proba(sim_row)[0, 1])
             tier = classify_risk_tier(prob)
             color = RISK_COLORS[tier]
-            if f_sc >= 4 and r_sc <= 2:
-                pb = PLAYBOOKS["Can't Lose Them"]
-            elif r_sc <= 2 and f_sc == 3:
-                pb = PLAYBOOKS["At Risk"]
-            elif r_sc == 3 and f_sc == 3:
-                pb = PLAYBOOKS["Needs Attention"]
-            elif r_sc >= 4 and f_sc >= 4:
-                pb = PLAYBOOKS["Champions"]
-            elif r_sc >= 4 and f_sc <= 2:
-                pb = PLAYBOOKS["Promising / New"]
-            elif r_sc >= 3 and f_sc >= 3:
-                pb = PLAYBOOKS["Loyal Customers"]
-            else:
-                pb = PLAYBOOKS["Hibernating / Lost"]
 
+            if f_sc >= 4 and r_sc <= 2:
+                seg_name = "Can't Lose Them"
+            elif r_sc <= 2 and f_sc == 3:
+                seg_name = "At Risk"
+            elif r_sc == 3 and f_sc == 3:
+                seg_name = "Needs Attention"
+            elif r_sc >= 4 and f_sc >= 4:
+                seg_name = "Champions"
+            elif r_sc >= 4 and f_sc <= 2:
+                seg_name = "Promising / New"
+            elif r_sc >= 3 and f_sc >= 3:
+                seg_name = "Loyal Customers"
+            else:
+                seg_name = "Hibernating / Lost"
+
+            elig_note = "" if sim_f >= 2 else " (F=1: outside repeat-buyer training cohort)"
             st.markdown(
-                f'<div class="sim-card">'
-                f'<div style="font-size:0.72rem;font-weight:700;color:#64748B;text-transform:uppercase;letter-spacing:0.06em;">'
-                f'Predicted Churn Probability</div>'
-                f'<div style="font-family:Outfit,sans-serif;font-size:3rem;font-weight:700;color:{color};line-height:1.1;margin-top:0.25rem;">'
-                f'{prob:.1%}</div>'
-                f'<div style="font-size:0.88rem;font-weight:600;color:{color};margin-bottom:0.85rem;">{tier} Risk</div>'
-                f'<div style="font-size:0.82rem;color:#475569;margin-bottom:0.65rem;">'
-                f'RFM quintiles: <b>{r_sc}{f_sc}{m_sc}</b> · AOV: <b>${sim_m / sim_f:,.2f}</b></div>'
-                f'<div style="font-size:0.83rem;color:#334155;line-height:1.55;">'
-                f'<b>Recommended Playbook:</b><br>{pb}</div>'
+                f'<div class="sim-panel">'
+                f'<div class="win-block-tag">Predicted 90-day churn probability{elig_note}</div>'
+                f'<div class="sim-prob" style="color:{color};">{prob:.1%}</div>'
+                f'<div style="font-family:JetBrains Mono,monospace;font-size:0.78rem;color:{color};text-transform:uppercase;letter-spacing:0.06em;">'
+                f'{tier} risk · {seg_name}</div>'
+                f'<div class="sim-bar-track"><div class="sim-bar-fill" style="width:{prob * 100:.1f}%;background:{color};"></div></div>'
+                f'<div class="sim-kv"><span>RFM Score</span><b>{r_sc}{f_sc}{m_sc}</b></div>'
+                f'<div class="sim-kv"><span>Avg Order Value</span><b>${sim_aov:,.2f}</b></div>'
+                f'<div class="sim-kv"><span>Cadence</span><b>{order_rate:.2f} orders/mo</b></div>'
+                f'<div style="font-size:0.83rem;color:#44403C;margin-top:0.85rem;line-height:1.5;">'
+                f'<b>Suggested action:</b> {PLAYBOOKS[seg_name]}</div>'
                 f'</div>',
                 unsafe_allow_html=True,
             )
         else:
-            st.warning("Live simulator requires a trained XGBoost model.")
+            st.warning("Simulator requires a trained XGBoost model.")
 
     st.divider()
-    fc1, fc2 = st.columns(2)
+    fc1, fc2 = st.columns([1.1, 1], gap="large")
     with fc1:
-        st.markdown("**Global Feature Importance (Live SHAP)**")
         shap_info = (model_res or {}).get("shap") or {}
         shap_map = shap_info.get("global_mean_abs") or {}
+        st.markdown('<div class="sec-head">Global feature attribution (live SHAP)</div>', unsafe_allow_html=True)
         if shap_map:
+            top_feat = next(iter(shap_map))
+            st.markdown(
+                f'<div class="sec-note">{top_feat} carries the largest average impact across '
+                f'{shap_info.get("sample_rows", 0)} scored customers.</div>',
+                unsafe_allow_html=True,
+            )
             shap_df = pd.DataFrame([
-                {"Feature": feat, "Importance": float(val)}
-                for feat, val in shap_map.items()
+                {"Feature": k, "Importance": float(v)} for k, v in shap_map.items()
             ])
-            shap_chart = (
+            shap_chart = _apply_editorial_chart(
                 alt.Chart(shap_df)
-                .mark_bar(cornerRadiusEnd=5, color="#0F766E")
+                .mark_bar(cornerRadiusEnd=2, color=INK, height=16)
                 .encode(
-                    x=alt.X("Importance:Q", title="Mean |SHAP|"),
-                    y=alt.Y("Feature:N", sort="-x", title=""),
+                    x=alt.X("Importance:Q", title="Mean |SHAP| impact"),
+                    y=alt.Y("Feature:N", sort="-x", title=None),
                     tooltip=["Feature:N", alt.Tooltip("Importance:Q", format=".4f")],
                 )
-                .properties(height=260)
-                .configure_view(strokeWidth=0)
+                .properties(height=280)
             )
-            st.altair_chart(shap_chart, use_container_width=True)
-            st.caption(f"Computed from {shap_info.get('sample_rows', 0)} customer records.")
+            st.altair_chart(shap_chart, width="stretch")
         else:
-            st.warning(shap_info.get("error") or "SHAP explanations are unavailable.")
+            st.warning(shap_info.get("error") or "SHAP attributions are unavailable.")
 
     with fc2:
-        st.markdown("**Filtered Revenue by Risk Tier**")
         tier_df = filtered_rfm.groupby("RiskTier", as_index=False).agg(
             Revenue=("Monetary", "sum"),
             Customers=("customer_id", "count"),
         )
-        tier_chart = (
+        high_rev = float(tier_df.loc[tier_df["RiskTier"] == "High", "Revenue"].sum())
+        st.markdown('<div class="sec-head">Revenue exposure by risk tier</div>', unsafe_allow_html=True)
+        st.markdown(
+            f'<div class="sec-note">${high_rev:,.0f} sits in High-risk accounts (p &gt; 0.66) under the active filters.</div>',
+            unsafe_allow_html=True,
+        )
+        tier_chart = _apply_editorial_chart(
             alt.Chart(tier_df)
-            .mark_bar(cornerRadiusEnd=5)
+            .mark_bar(cornerRadiusEnd=2, height=34)
             .encode(
-                x=alt.X("Revenue:Q", title="Revenue ($)", axis=alt.Axis(format="$,.0f")),
-                y=alt.Y("RiskTier:N", sort=["Low", "Medium", "High"], title=""),
+                x=alt.X("Revenue:Q", title=None, axis=alt.Axis(format="$,.0f")),
+                y=alt.Y("RiskTier:N", sort=["High", "Medium", "Low"], title=None),
                 color=alt.Color(
                     "RiskTier:N",
                     scale=alt.Scale(
                         domain=["Low", "Medium", "High"],
-                        range=[RISK_COLORS["Low"], RISK_COLORS["Medium"], RISK_COLORS["High"]],
+                        range=[EMERALD, OCHRE, CRIMSON],
                     ),
                     legend=None,
                 ),
@@ -1127,13 +1545,12 @@ def page_churn(filtered_rfm, full_rfm, model_res, model_error):
                     alt.Tooltip("Customers:Q", format=","),
                 ],
             )
-            .properties(height=260)
-            .configure_view(strokeWidth=0)
+            .properties(height=280)
         )
-        st.altair_chart(tier_chart, use_container_width=True)
+        st.altair_chart(tier_chart, width="stretch")
 
     st.divider()
-    st.markdown("**Top 50 Highest-Risk Accounts (Filtered)**")
+    st.markdown('<div class="sec-head">Priority win-back queue · Top 50 High-risk accounts</div>', unsafe_allow_html=True)
     queue = (
         filtered_rfm[filtered_rfm["RiskTier"] == "High"]
         .sort_values("Monetary", ascending=False)
@@ -1141,137 +1558,165 @@ def page_churn(filtered_rfm, full_rfm, model_res, model_error):
         .copy()
     )
     if queue.empty:
-        st.info("No High-risk customers match the active filters.")
+        st.info("No High-risk accounts match the active filters.")
     else:
         queue["Playbook"] = queue["Segment"].map(PLAYBOOKS)
         cols = ["customer_id", "Segment", "Recency", "Frequency", "Monetary", "ChurnProbability", "Playbook"]
         st.dataframe(
-            queue[cols].style.format({
-                "Monetary": "${:,.2f}",
-                "ChurnProbability": "{:.1%}",
-                "Recency": "{}d",
-            }),
-            use_container_width=True,
+            queue[cols],
+            width="stretch",
             hide_index=True,
+            column_config={
+                "customer_id": st.column_config.NumberColumn("Customer ID", format="%d"),
+                "Recency": st.column_config.NumberColumn("Recency (d)", format="%d"),
+                "Frequency": st.column_config.NumberColumn("Orders", format="%d"),
+                "Monetary": st.column_config.NumberColumn("Spend", format="$%.2f"),
+                "ChurnProbability": st.column_config.ProgressColumn("Churn Prob", min_value=0.0, max_value=1.0, format="%.1f%%"),
+                "Playbook": st.column_config.TextColumn("Action"),
+            },
         )
 
 
 # ---------------------------------------------------------------------------
-# WORKSPACE PAGE: COHORT RETENTION
+# PAGE 04: COHORT RETENTION
 # ---------------------------------------------------------------------------
 def page_cohort(cohort: pd.DataFrame, filtered_count: int, total_count: int):
-    st.markdown("## Cohort Retention")
-    caption = "Each row is an acquisition cohort (month of first purchase). Cells show % active in subsequent months."
-    if filtered_count != total_count:
-        caption += f" (Filtered to {filtered_count:,} of {total_count:,} customers.)"
-    st.caption(caption)
+    avg_decay = cohort.groupby("month_index", as_index=False)["retention_rate"].mean().sort_values("month_index")
+    decay_map = dict(zip(avg_decay["month_index"].astype(int), avg_decay["retention_rate"].astype(float)))
+    m1 = decay_map.get(1)
+    insight = (
+        f"Average Month-1 retention stands at {m1:.1%} across {cohort['cohort_month'].nunique()} monthly cohorts "
+        f"(a {(1 - m1):.1%} drop from acquisition month)."
+        if m1 is not None
+        else f"Tracking {cohort['cohort_month'].nunique()} cohort(s) across {filtered_count:,} accounts."
+    )
+    tag = "FILTERED COHORTS" if filtered_count != total_count else "ALL ACQUISITION COHORTS"
+    _page_header(f"SECTION 04 · {tag}", "Cohort Retention", insight)
 
     pivoted = cohort.pivot(index="cohort_month", columns="month_index", values="retention_rate").sort_index()
-    st.markdown("**Monthly Retention Heatmap (%)**")
+    pivoted.columns = [f"M{int(c)}" for c in pivoted.columns]
+
+    st.markdown('<div class="sec-head">Triangular retention matrix (%)</div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="sec-note">Rows represent first-purchase month; columns show the share returning N months later.</div>',
+        unsafe_allow_html=True,
+    )
     st.dataframe(
-        pivoted.style.format("{:.0%}", na_rep="—").background_gradient(cmap="YlGn", vmin=0, vmax=1, axis=None),
-        use_container_width=True,
+        pivoted.style.format("{:.0%}", na_rep="·").background_gradient(cmap=EDITORIAL_CMAP, vmin=0, vmax=1, axis=None),
+        width="stretch",
     )
 
     st.divider()
-    dc1, dc2 = st.columns([1.2, 1])
-    avg_decay = cohort.groupby("month_index", as_index=False)["retention_rate"].mean().sort_values("month_index")
-
-    with dc1:
-        st.markdown("**Average Retention Decay Curve**")
-        decay_chart = (
+    c1, c2 = st.columns([1.3, 1], gap="large")
+    with c1:
+        st.markdown('<div class="sec-head">Average retention decay curve</div>', unsafe_allow_html=True)
+        decay_chart = _apply_editorial_chart(
             alt.Chart(avg_decay)
             .mark_line(
-                point=alt.OverlayMarkDef(color="#0F766E", size=50),
-                color="#0F766E",
-                strokeWidth=2.4,
+                point=alt.OverlayMarkDef(color=EMERALD, size=48, filled=True),
+                color=EMERALD,
+                strokeWidth=2.1,
             )
             .encode(
-                x=alt.X("month_index:Q", title="Months since acquisition"),
+                x=alt.X("month_index:Q", title="Months since first order"),
                 y=alt.Y(
                     "retention_rate:Q",
-                    title="Avg retention rate",
+                    title="Mean retention rate",
                     axis=alt.Axis(format=".0%"),
                     scale=alt.Scale(domain=[0, 1]),
                 ),
                 tooltip=["month_index:Q", alt.Tooltip("retention_rate:Q", format=".1%")],
             )
             .properties(height=270)
-            .configure_view(strokeWidth=0)
         )
-        st.altair_chart(decay_chart, use_container_width=True)
+        st.altair_chart(decay_chart, width="stretch")
 
-    with dc2:
-        st.markdown("**Live Cohort Summary**")
-        decay_map = dict(zip(avg_decay["month_index"].astype(int), avg_decay["retention_rate"].astype(float)))
-        lines = []
-        for month, label in [(1, "Month 1"), (3, "Month 3"), (6, "Month 6"), (12, "Month 12")]:
-            if month in decay_map:
-                lines.append(f"<b>{label} avg retention:</b> {decay_map[month]:.1%}")
-        if not lines:
-            lines.append("Single-month dataset — upload multi-month transactions to track decay.")
-        else:
-            m1_drop = 1.0 - decay_map[1] if 1 in decay_map else None
-            if m1_drop is not None:
-                lines.append(
-                    f"<br><b>Month 0 → Month 1 drop-off:</b> {m1_drop:.1%} — highest-leverage window for onboarding retention."
+    with c2:
+        st.markdown('<div class="sec-head">Retention checkpoints</div>', unsafe_allow_html=True)
+        rows_html = []
+        for idx, lbl in [(1, "Month 1"), (3, "Month 3"), (6, "Month 6"), (12, "Month 12")]:
+            if idx in decay_map:
+                rows_html.append(
+                    f'<div class="spec-row"><span class="spec-key">{lbl} avg retention</span>'
+                    f'<span class="spec-val">{decay_map[idx]:.1%}</span></div>'
                 )
-            lines.append(
-                f"<br><b>Cohorts tracked:</b> {cohort['cohort_month'].nunique()} monthly cohorts spanning "
-                f"Month 0 to Month {int(cohort['month_index'].max())}."
-            )
-        st.markdown(f'<div class="callout">{"<br>".join(lines)}</div>', unsafe_allow_html=True)
-
-
-# ---------------------------------------------------------------------------
-# WORKSPACE PAGE: DATA PIPELINE & ARTIFACTS
-# ---------------------------------------------------------------------------
-def page_pipeline(tx, rfm, cleaning, model_res, model_error, snapshot, mode):
-    st.markdown("## Data Pipeline & Exports")
-    st.caption(f"Source origin: `{cleaning.get('origin', mode)}` · Snapshot date: `{snapshot}`")
-
-    st.markdown("**Ingestion & Cleaning Audit**")
-    t1, t2, t3, t4 = st.columns(4)
-    t1.metric("Rows Ingested", _fmt_num(cleaning.get("rows_before", len(tx))))
-    t2.metric("Duplicates Removed", _fmt_num(cleaning.get("duplicate_ids_removed", 0)))
-    t3.metric("Invalid Amounts", _fmt_num(cleaning.get("invalid_amounts_removed", 0)))
-    t4.metric("Clean Fact Rows", _fmt_num(len(tx)))
-
-    st.divider()
-    st.markdown("**Database Connectivity**")
-    if mode == "postgres":
-        st.success("Connected live to PostgreSQL (`raw_transactions` read-only, canonical RFM & cohort SQL queries).")
-    elif is_db_configured():
-        st.info("PostgreSQL environment variables are configured. Return to Welcome → Connect PostgreSQL to query it.")
-    else:
-        st.info("Running without `DATABASE_URL` — using local/in-memory or uploaded data.")
-
-    st.divider()
-    st.markdown("**Model Training Summary**")
-    if model_res and "xgboost" in model_res and "error" not in model_res["xgboost"]:
-        xgb = model_res["xgboost"]
-        base = model_res["baseline"]
-        imb = model_res["imbalance"]
-        split = model_res.get("split", {})
+        rows_html.append(
+            f'<div class="spec-row"><span class="spec-key">Cohorts tracked</span>'
+            f'<span class="spec-val">{cohort["cohort_month"].nunique()}</span></div>'
+        )
+        rows_html.append(
+            f'<div class="spec-row"><span class="spec-key">Max horizon</span>'
+            f'<span class="spec-val">Month {int(cohort["month_index"].max())}</span></div>'
+        )
         st.markdown(
-            f'<div class="callout">'
-            f'<b>XGBoost (primary):</b> ROC-AUC {xgb["roc_auc"]:.4f} · AP {xgb["average_precision"]:.4f} · '
-            f'Precision {xgb["precision"]:.1%} · Recall {xgb["recall"]:.1%}<br>'
-            f'<b>Logistic Regression (baseline):</b> ROC-AUC {base["roc_auc"]:.4f} · AP {base["average_precision"]:.4f} · '
-            f'Precision {base["precision"]:.1%} · Recall {base["recall"]:.1%}<br>'
-            f'<b>Threshold:</b> {model_res.get("threshold", 0.5):.4f} ({model_res.get("threshold_source", "oof")})<br>'
-            f'<b>Class imbalance:</b> {imb["negative"]:,} active vs {imb["positive"]:,} churned '
-            f'({imb["ratio_negative_to_positive"]:.2f}:1) — balanced class weighting / <code>scale_pos_weight</code>.<br>'
-            f'<b>Split:</b> {split.get("train_rows", 0):,} train / {split.get("test_rows", 0):,} test · '
-            f'stratified · <code>random_state=42</code> · No PII features.'
-            f'</div>',
+            f'<div class="spec-panel"><div class="spec-panel-head">Computed Benchmarks</div>{"".join(rows_html)}</div>',
             unsafe_allow_html=True,
         )
-    else:
-        st.warning(model_error or "Model results are unavailable.")
+
+
+# ---------------------------------------------------------------------------
+# PAGE 05: PIPELINE & EXPORTS
+# ---------------------------------------------------------------------------
+def page_pipeline(tx, rfm, cleaning, model_res, model_error, snapshot, mode):
+    _page_header(
+        "SECTION 05 · AUDIT & HANDOFF",
+        "Pipeline & Exports",
+        f"Active source origin is {cleaning.get('origin', mode)} at snapshot {snapshot}. All exports are generated live from session state without PII.",
+    )
+
+    _kpi_strip([
+        ("Rows Ingested", f"{cleaning.get('rows_before', len(tx)):,}", "raw records", ""),
+        ("Duplicates Removed", f"{cleaning.get('duplicate_ids_removed', 0):,}", "matched transaction_id", ""),
+        ("Invalid Amounts", f"{cleaning.get('invalid_amounts_removed', 0):,}", "≤ $0 or null", ""),
+        ("Clean Fact Rows", f"{len(tx):,}", "loaded to analytics", "pos"),
+    ])
+
+    c1, c2 = st.columns(2, gap="large")
+    with c1:
+        st.markdown('<div class="sec-head">Database boundary</div>', unsafe_allow_html=True)
+        if mode == "postgres":
+            st.markdown(
+                '<div class="ledger-note"><b>PostgreSQL live:</b> reading from <code>raw_transactions</code> '
+                '(read-only) and executing canonical RFM &amp; cohort SQL queries.</div>',
+                unsafe_allow_html=True,
+            )
+        elif is_db_configured():
+            st.markdown(
+                '<div class="ledger-note"><b>Credentials detected:</b> return to the cover screen and select '
+                '<i>Connect PostgreSQL</i> to query the database directly.</div>',
+                unsafe_allow_html=True,
+            )
+        else:
+            st.markdown(
+                '<div class="ledger-note"><b>Standalone mode:</b> running without <code>DATABASE_URL</code> '
+                'using local/in-memory or uploaded data. Set <code>DATABASE_URL</code> in <code>.env</code> or '
+                'cloud secrets to enable PostgreSQL.</div>',
+                unsafe_allow_html=True,
+            )
+
+    with c2:
+        st.markdown('<div class="sec-head">Model audit</div>', unsafe_allow_html=True)
+        if model_res and "xgboost" in model_res and "error" not in model_res["xgboost"]:
+            split = model_res.get("split", {})
+            imb = model_res.get("imbalance", {})
+            st.markdown(
+                f'<div class="spec-panel">'
+                f'<div class="spec-row"><span class="spec-key">Training mode</span><span class="spec-val">{model_res.get("training_mode", "—")}</span></div>'
+                f'<div class="spec-row"><span class="spec-key">Split</span><span class="spec-val">{split.get("train_rows", 0):,} / {split.get("test_rows", 0):,} (seed 42)</span></div>'
+                f'<div class="spec-row"><span class="spec-key">Imbalance</span><span class="spec-val">{imb.get("ratio_negative_to_positive", 0):.2f}:1</span></div>'
+                f'<div class="spec-row"><span class="spec-key">Features</span><span class="spec-val">{len(model_res.get("feature_columns", []))} non-PII</span></div>'
+                f'</div>',
+                unsafe_allow_html=True,
+            )
+        else:
+            st.warning(model_error or "Model audit unavailable.")
 
     st.divider()
-    st.markdown("**Session Artifact Exports (Generated Live)**")
+    st.markdown('<div class="sec-head">Session artifact downloads</div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="sec-note">Customer Segments workbook strictly preserves the canonical header contract: CustomerID, Recency, Frequency, Monetary, Segment, ChurnProbability.</div>',
+        unsafe_allow_html=True,
+    )
     d1, d2, d3 = st.columns(3)
     with d1:
         st.download_button(
@@ -1279,7 +1724,7 @@ def page_pipeline(tx, rfm, cleaning, model_res, model_error, snapshot, mode):
             _segments_excel_bytes(rfm),
             "customer_segments.xlsx",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            use_container_width=True,
+            width="stretch",
         )
     with d2:
         st.download_button(
@@ -1287,7 +1732,7 @@ def page_pipeline(tx, rfm, cleaning, model_res, model_error, snapshot, mode):
             _eda_json_bytes(tx, snapshot),
             "eda_results.json",
             "application/json",
-            use_container_width=True,
+            width="stretch",
         )
     with d3:
         if model_res:
@@ -1296,7 +1741,7 @@ def page_pipeline(tx, rfm, cleaning, model_res, model_error, snapshot, mode):
                 _model_json_bytes(model_res),
                 "churn_model_results.json",
                 "application/json",
-                use_container_width=True,
+                width="stretch",
             )
 
 
@@ -1318,7 +1763,7 @@ def render_workspace():
     nav = st.session_state["nav"]
 
     if nav != "pipeline" and filtered_rfm.empty:
-        st.warning("No customers match the selected sidebar filters. Select at least one segment and risk tier.")
+        st.warning("No accounts match the active filters. Select at least one segment and risk tier in the sidebar.")
         return
 
     if len(filtered_rfm) == len(rfm):
