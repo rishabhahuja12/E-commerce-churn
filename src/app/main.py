@@ -63,36 +63,35 @@ st.set_page_config(
     initial_sidebar_state="auto",
 )
 
-PAPER = "#FAF9F6"
-RAIL = "#F2EFE9"
-SURFACE = "#FFFFFF"
-RULE = "#E4E0D8"
-RULE_DARK = "#141413"
-INK = "#141413"
-MUTED = "#57534E"
-SUBTLE = "#78716C"
-EMERALD = "#155E4B"
-OCHRE = "#B45309"
-CRIMSON = "#B42318"
+BG = "#0B0D14"
+SURFACE = "#131722"
+BORDER = "rgba(235, 240, 248, 0.08)"
+INK = "#F1F3F7"
+MUTED = "#A3AEC2"
+SUBTLE = "#738099"
+ACCENT = "#27CEB7"
+POSITIVE = "#2CC98F"
+WARNING = "#F5A623"
+DANGER = "#E95449"
 
 EDITORIAL_CMAP = LinearSegmentedColormap.from_list(
-    "editorial_emerald", ["#F5F3EE", "#CBE0D7", "#5F9C87", "#155E4B"]
+    "obsidian_teal", ["#131824", "#16333B", "#1A6B69", "#27CEB7"]
 )
 
 SEGMENT_COLORS = {
-    "Champions":          "#155E4B",
-    "Loyal Customers":    "#2E7A66",
-    "Promising / New":    "#3E5C76",
-    "Needs Attention":    "#B45309",
-    "Can't Lose Them":    "#9A3412",
-    "At Risk":            "#B42318",
-    "Hibernating / Lost": "#A8A29E",
+    "Champions":          "#2CC98F",
+    "Loyal Customers":    "#27CEB7",
+    "Promising / New":    "#5B9CF6",
+    "Needs Attention":    "#F5A623",
+    "Can't Lose Them":    "#F97316",
+    "At Risk":            "#E95449",
+    "Hibernating / Lost": "#64748B",
 }
 
 RISK_COLORS = {
-    "Low":    EMERALD,
-    "Medium": OCHRE,
-    "High":   CRIMSON,
+    "Low":    POSITIVE,
+    "Medium": WARNING,
+    "High":   DANGER,
 }
 
 PLAYBOOKS = {
@@ -113,22 +112,22 @@ def _apply_editorial_chart(chart: alt.Chart) -> alt.Chart:
         .configure_axis(
             domain=False,
             ticks=False,
-            gridColor="#EAE6DF",
+            gridColor="rgba(235, 240, 248, 0.06)",
             gridWidth=1,
             labelColor=SUBTLE,
             titleColor=MUTED,
-            labelFont="JetBrains Mono, monospace",
-            labelFontSize=10.5,
-            titleFont="Plus Jakarta Sans, sans-serif",
+            labelFont="Inter, sans-serif",
+            labelFontSize=11,
+            titleFont="Inter, sans-serif",
             titleFontSize=11,
             titleFontWeight=500,
             titlePadding=10,
         )
         .configure_legend(
-            labelFont="Plus Jakarta Sans, sans-serif",
+            labelFont="Inter, sans-serif",
             labelFontSize=11,
             labelColor=MUTED,
-            titleFont="Plus Jakarta Sans, sans-serif",
+            titleFont="Outfit, sans-serif",
             titleFontSize=11,
             titleColor=INK,
         )
@@ -136,35 +135,40 @@ def _apply_editorial_chart(chart: alt.Chart) -> alt.Chart:
 
 
 # ---------------------------------------------------------------------------
-# EDITORIAL CSS — ANTI-AI-SLOP BROADSHEET / LEDGER SYSTEM
+# OBSIDIAN GLASS DESIGN SYSTEM (HSL TOKENS + OUTFIT / INTER + GLASSMORPHISM)
 # ---------------------------------------------------------------------------
 st.markdown("""
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700&display=swap');
 
 :root {
-    --paper: #FAF9F6;
-    --rail: #F2EFE9;
-    --surface: #FFFFFF;
-    --rule: #E4E0D8;
-    --rule-strong: #141413;
-    --ink: #141413;
-    --muted: #57534E;
-    --subtle: #78716C;
-    --emerald: #155E4B;
-    --ochre: #B45309;
-    --crimson: #B42318;
-}
-
-@keyframes riseIn {
-    from { opacity: 0; transform: translateY(6px); }
-    to   { opacity: 1; transform: translateY(0); }
+    --bg: hsl(228, 24%, 6%);
+    --bg-elevated: hsl(226, 24%, 9%);
+    --glass: hsla(226, 22%, 11%, 0.72);
+    --glass-hover: hsla(226, 22%, 14%, 0.84);
+    --border: hsla(220, 24%, 92%, 0.08);
+    --border-hover: hsla(172, 68%, 48%, 0.36);
+    --border-strong: hsla(220, 24%, 92%, 0.16);
+    --ink: hsl(220, 20%, 96%);
+    --muted: hsl(220, 14%, 70%);
+    --subtle: hsl(220, 11%, 54%);
+    --accent: hsl(172, 68%, 48%);
+    --accent-soft: hsla(172, 68%, 48%, 0.12);
+    --positive: hsl(158, 64%, 48%);
+    --positive-soft: hsla(158, 64%, 48%, 0.12);
+    --warning: hsl(38, 92%, 58%);
+    --warning-soft: hsla(38, 92%, 58%, 0.12);
+    --danger: hsl(4, 78%, 60%);
+    --danger-soft: hsla(4, 78%, 60%, 0.12);
 }
 
 html, body, .stApp {
-    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-    background-color: var(--paper);
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
     color: var(--ink);
+    background:
+        radial-gradient(64rem 34rem at 12% -6%, hsla(172, 68%, 48%, 0.09), transparent 58%),
+        radial-gradient(48rem 28rem at 92% 4%, hsla(217, 78%, 58%, 0.08), transparent 56%),
+        var(--bg);
     -webkit-font-smoothing: antialiased;
 }
 
@@ -176,343 +180,412 @@ header[data-testid="stHeader"] {
 }
 
 section[data-testid="stSidebar"] {
-    background-color: var(--rail);
-    border-right: 1px solid var(--rule);
+    background: hsla(228, 25%, 7%, 0.88);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border-right: 1px solid var(--border);
 }
-section[data-testid="stSidebar"] .block-container,
 section[data-testid="stSidebar"] > div:first-child {
-    padding-top: 1.5rem;
+    padding-top: 1.4rem;
 }
 
 .block-container {
     padding-top: 1.8rem;
-    padding-bottom: 4rem;
-    max-width: 1220px;
+    padding-bottom: 3.5rem;
+    max-width: 1260px;
 }
 
 h1, h2, h3 {
-    font-family: 'Instrument Serif', Georgia, serif;
-    font-weight: 400;
+    font-family: 'Outfit', 'Inter', sans-serif;
     color: var(--ink);
-    letter-spacing: -0.015em;
+    letter-spacing: -0.025em;
 }
 
-/* Sharp architectural buttons */
+/* Buttons with crisp transitions & focus rings */
 .stButton > button,
 .stDownloadButton > button {
-    border-radius: 3px;
-    font-family: 'Plus Jakarta Sans', sans-serif;
-    font-size: 0.83rem;
+    border-radius: 10px;
+    font-family: 'Inter', sans-serif;
+    font-size: 0.85rem;
     font-weight: 500;
-    letter-spacing: 0.01em;
-    padding: 0.52rem 1rem;
-    border: 1px solid #C8C3B9;
-    background: var(--surface);
+    padding: 0.56rem 1.05rem;
+    border: 1px solid var(--border-strong);
+    background: var(--glass);
+    backdrop-filter: blur(14px);
     color: var(--ink);
-    box-shadow: none;
-    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    box-shadow: 0 1px 0 hsla(0, 0%, 100%, 0.04) inset;
+    transition: all 0.2s ease-in-out;
 }
 .stButton > button:hover,
 .stDownloadButton > button:hover {
-    border-color: var(--ink);
-    background: #F5F3EE;
+    border-color: var(--border-hover);
+    background: var(--glass-hover);
     color: var(--ink);
+    transform: translateY(-1px);
+    box-shadow: 0 8px 20px hsla(228, 40%, 2%, 0.42);
 }
 .stButton > button:focus-visible,
 .stDownloadButton > button:focus-visible {
-    outline: 2px solid var(--emerald);
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
 }
 .stButton > button[kind="primary"] {
-    background: var(--ink);
-    color: var(--paper);
-    border-color: var(--ink);
+    background: linear-gradient(135deg, hsl(172, 68%, 42%) 0%, hsl(186, 72%, 40%) 100%);
+    color: hsl(228, 30%, 6%);
+    border-color: hsla(172, 72%, 65%, 0.45);
+    font-weight: 600;
+    box-shadow: 0 8px 22px hsla(172, 68%, 42%, 0.24);
 }
 .stButton > button[kind="primary"]:hover {
-    background: #2C2B28;
-    border-color: #2C2B28;
-    color: var(--paper);
+    background: linear-gradient(135deg, hsl(172, 72%, 48%) 0%, hsl(186, 74%, 46%) 100%);
+    color: hsl(228, 30%, 5%);
+    border-color: hsla(172, 72%, 72%, 0.65);
+    transform: translateY(-1px);
+    box-shadow: 0 10px 26px hsla(172, 68%, 48%, 0.34);
 }
 
-/* Sidebar nav links styled like an editorial index rail */
+/* Sidebar navigation rail */
 section[data-testid="stSidebar"] .stButton > button {
     justify-content: flex-start;
     text-align: left;
-    border: none;
-    border-radius: 2px;
+    border: 1px solid transparent;
+    border-radius: 9px;
     background: transparent;
     color: var(--muted);
-    padding: 0.48rem 0.65rem;
+    padding: 0.5rem 0.75rem;
     font-size: 0.84rem;
     font-weight: 500;
+    box-shadow: none;
+    backdrop-filter: none;
 }
 section[data-testid="stSidebar"] .stButton > button:hover {
-    background: #E8E4DC;
+    background: hsla(220, 24%, 92%, 0.05);
+    border-color: var(--border);
     color: var(--ink);
+    transform: none;
+    box-shadow: none;
 }
 section[data-testid="stSidebar"] .stButton > button[kind="primary"] {
-    background: var(--ink);
-    color: var(--paper);
+    background: var(--accent-soft);
+    border-color: hsla(172, 68%, 48%, 0.38);
+    color: var(--accent);
     font-weight: 600;
+    box-shadow: none;
 }
 section[data-testid="stSidebar"] .stButton > button[kind="primary"]:hover {
-    background: #2C2B28;
-    color: var(--paper);
+    background: hsla(172, 68%, 48%, 0.18);
+    color: hsl(172, 78%, 62%);
+    transform: none;
 }
 
-/* Divider rules */
 hr {
     border: none;
-    border-top: 1px solid var(--rule);
+    border-top: 1px solid var(--border);
     margin: 1.5rem 0;
 }
 
-/* Masthead strip */
+/* Topbar / masthead */
 .masthead {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    border-top: 2px solid var(--ink);
-    border-bottom: 1px solid var(--rule);
-    padding: 0.6rem 0;
+    padding: 0.75rem 1.15rem;
     margin-bottom: 3rem;
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 0.72rem;
-    letter-spacing: 0.08em;
+    background: var(--glass);
+    backdrop-filter: blur(18px);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    font-size: 0.74rem;
+    font-weight: 500;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
     color: var(--muted);
 }
 .masthead-dot {
     display: inline-block;
-    width: 6px;
-    height: 6px;
+    width: 7px;
+    height: 7px;
     border-radius: 50%;
-    background: var(--emerald);
-    margin-right: 6px;
+    background: var(--accent);
+    box-shadow: 0 0 10px var(--accent);
+    margin-right: 8px;
     vertical-align: middle;
 }
 
-/* Hero cover typography */
+/* Cover hero */
 .cover-headline {
-    font-family: 'Instrument Serif', Georgia, serif;
-    font-size: clamp(2.8rem, 5.2vw, 4.4rem);
-    font-weight: 400;
-    line-height: 1.01;
-    letter-spacing: -0.025em;
+    font-family: 'Outfit', 'Inter', sans-serif;
+    font-size: clamp(2.6rem, 4.9vw, 4rem);
+    font-weight: 700;
+    line-height: 1.04;
+    letter-spacing: -0.035em;
     color: var(--ink);
-    margin: 0 0 1.25rem 0;
+    margin: 0 0 1.15rem 0;
 }
 .cover-headline em {
-    font-style: italic;
-    color: var(--emerald);
+    font-style: normal;
+    background: linear-gradient(120deg, hsl(172, 74%, 56%) 0%, hsl(204, 86%, 66%) 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
 }
 .cover-lead {
-    font-size: 1.02rem;
+    font-size: 1.03rem;
     line-height: 1.65;
     color: var(--muted);
     max-width: 540px;
-    margin: 0 0 1.85rem 0;
+    margin: 0 0 1.9rem 0;
 }
 
-/* Dossier spec table on welcome screen */
+/* Glass spec card */
 .spec-panel {
-    border: 1px solid var(--ink);
-    background: var(--surface);
-    padding: 1.4rem 1.5rem;
+    background: var(--glass);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 1.35rem 1.45rem;
+    box-shadow: 0 16px 40px hsla(228, 45%, 2%, 0.42);
+    transition: all 0.2s ease-in-out;
+}
+.spec-panel:hover {
+    border-color: var(--border-hover);
 }
 .spec-panel-head {
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 0.68rem;
-    letter-spacing: 0.1em;
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.09em;
     text-transform: uppercase;
-    color: var(--subtle);
-    padding-bottom: 0.7rem;
-    border-bottom: 1px solid var(--rule);
-    margin-bottom: 0.35rem;
+    color: var(--accent);
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 0.25rem;
 }
 .spec-row {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
     gap: 1rem;
-    padding: 0.72rem 0;
-    border-bottom: 1px solid #EFECE6;
+    padding: 0.7rem 0;
+    border-bottom: 1px solid hsla(220, 24%, 92%, 0.05);
     font-size: 0.84rem;
 }
 .spec-row:last-child { border-bottom: none; padding-bottom: 0.1rem; }
 .spec-key { color: var(--subtle); }
 .spec-val {
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 0.79rem;
-    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    font-size: 0.81rem;
+    font-weight: 600;
     color: var(--ink);
     text-align: right;
 }
 
-/* Bottom 3-column typographic workflow index */
+/* Workflow glass grid */
 .wf-grid {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    border-top: 1px solid var(--rule);
-    border-bottom: 1px solid var(--rule);
-    margin-top: 3.4rem;
+    gap: 1rem;
+    margin-top: 3rem;
 }
 .wf-col {
-    padding: 1.4rem 1.6rem 1.5rem 0;
-    border-right: 1px solid var(--rule);
+    background: var(--glass);
+    backdrop-filter: blur(16px);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 1.35rem 1.4rem;
+    transition: all 0.2s ease-in-out;
 }
-.wf-col:nth-child(2) { padding-left: 1.6rem; }
-.wf-col:last-child { padding-left: 1.6rem; padding-right: 0; border-right: none; }
+.wf-col:hover {
+    border-color: var(--border-hover);
+    transform: translateY(-2px);
+    background: var(--glass-hover);
+}
 .wf-num {
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 0.7rem;
-    letter-spacing: 0.08em;
-    color: var(--subtle);
-    margin-bottom: 0.45rem;
+    font-size: 0.69rem;
+    font-weight: 600;
+    letter-spacing: 0.09em;
+    color: var(--accent);
+    margin-bottom: 0.5rem;
 }
 .wf-title {
-    font-family: 'Instrument Serif', Georgia, serif;
-    font-size: 1.45rem;
-    line-height: 1.15;
+    font-family: 'Outfit', sans-serif;
+    font-size: 1.18rem;
+    font-weight: 600;
     color: var(--ink);
     margin-bottom: 0.4rem;
 }
 .wf-body {
     font-size: 0.84rem;
-    line-height: 1.6;
+    line-height: 1.58;
     color: var(--muted);
 }
 
-/* Workspace page masthead */
+/* Workspace page header */
 .page-eyebrow {
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 0.69rem;
-    letter-spacing: 0.1em;
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.09em;
     text-transform: uppercase;
-    color: var(--subtle);
-    margin-bottom: 0.25rem;
+    color: var(--accent);
+    margin-bottom: 0.3rem;
 }
 .page-title {
-    font-family: 'Instrument Serif', Georgia, serif;
-    font-size: 2.55rem;
-    font-weight: 400;
-    line-height: 1.05;
-    letter-spacing: -0.02em;
+    font-family: 'Outfit', 'Inter', sans-serif;
+    font-size: 2.25rem;
+    font-weight: 700;
+    line-height: 1.08;
+    letter-spacing: -0.03em;
     color: var(--ink);
-    margin: 0 0 0.4rem 0;
+    margin: 0 0 0.42rem 0;
 }
 .page-insight {
     font-size: 0.94rem;
     line-height: 1.55;
     color: var(--muted);
-    max-width: 780px;
-    padding-bottom: 1.1rem;
-    border-bottom: 2px solid var(--ink);
-    margin-bottom: 1.4rem;
+    max-width: 820px;
+    padding-bottom: 1.15rem;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 1.35rem;
 }
 
-/* Unified ledger KPI strip */
+/* Glassmorphic KPI cards */
 .kpi-strip {
     display: grid;
     grid-template-columns: repeat(var(--cols, 4), 1fr);
-    background: var(--surface);
-    border: 1px solid var(--rule);
-    margin-bottom: 1.1rem;
+    gap: 0.85rem;
+    margin-bottom: 0.9rem;
 }
 .kpi-cell {
-    padding: 1.05rem 1.25rem;
-    border-right: 1px solid var(--rule);
+    background: var(--glass);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid var(--border);
+    border-radius: 13px;
+    padding: 1.05rem 1.2rem;
+    box-shadow: 0 8px 24px hsla(228, 45%, 2%, 0.28);
+    transition: all 0.2s ease-in-out;
 }
-.kpi-cell:last-child { border-right: none; }
+.kpi-cell:hover {
+    border-color: var(--border-hover);
+    transform: translateY(-2px);
+    background: var(--glass-hover);
+}
 .kpi-label {
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 0.66rem;
-    font-weight: 500;
-    letter-spacing: 0.08em;
+    font-size: 0.69rem;
+    font-weight: 600;
+    letter-spacing: 0.07em;
     text-transform: uppercase;
     color: var(--subtle);
-    margin-bottom: 0.35rem;
+    margin-bottom: 0.4rem;
 }
 .kpi-val {
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 1.55rem;
+    font-family: 'Outfit', 'Inter', sans-serif;
+    font-size: 1.65rem;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
-    letter-spacing: -0.03em;
+    letter-spacing: -0.025em;
     color: var(--ink);
     line-height: 1.15;
 }
 .kpi-sub {
-    font-size: 0.76rem;
-    color: var(--subtle);
-    margin-top: 0.28rem;
+    display: inline-block;
+    font-size: 0.74rem;
+    color: var(--muted);
+    margin-top: 0.4rem;
 }
-.kpi-sub.pos { color: var(--emerald); font-weight: 500; }
-.kpi-sub.neg { color: var(--crimson); font-weight: 500; }
-.kpi-sub.warn { color: var(--ochre); font-weight: 500; }
+.kpi-sub.pos {
+    color: var(--positive);
+    background: var(--positive-soft);
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-weight: 500;
+}
+.kpi-sub.neg {
+    color: var(--danger);
+    background: var(--danger-soft);
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-weight: 500;
+}
+.kpi-sub.warn {
+    color: var(--warning);
+    background: var(--warning-soft);
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-weight: 500;
+}
 
-/* Section headers paired with 1-line insight */
+/* Section headers */
 .sec-head {
-    font-family: 'Plus Jakarta Sans', sans-serif;
-    font-size: 0.92rem;
+    font-family: 'Outfit', 'Inter', sans-serif;
+    font-size: 1.02rem;
     font-weight: 600;
     color: var(--ink);
-    letter-spacing: -0.01em;
-    margin: 0.4rem 0 0.12rem 0;
+    letter-spacing: -0.015em;
+    margin: 0.45rem 0 0.14rem 0;
 }
 .sec-note {
-    font-size: 0.8rem;
+    font-size: 0.81rem;
     color: var(--subtle);
     margin: 0 0 0.75rem 0;
     line-height: 1.45;
 }
 
-/* Source tag in sidebar */
+/* Sidebar brand & chip */
 .rail-brand {
-    font-family: 'Instrument Serif', Georgia, serif;
-    font-size: 1.65rem;
-    line-height: 1;
+    font-family: 'Outfit', sans-serif;
+    font-size: 1.45rem;
+    font-weight: 700;
+    letter-spacing: -0.03em;
     color: var(--ink);
     margin-bottom: 0.35rem;
 }
-.rail-brand span { font-style: italic; color: var(--emerald); }
+.rail-brand span { color: var(--accent); }
 .rail-chip {
     display: inline-block;
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 0.65rem;
+    font-size: 0.66rem;
+    font-weight: 600;
     letter-spacing: 0.08em;
     text-transform: uppercase;
-    padding: 2px 7px;
-    border: 1px solid var(--ink);
-    color: var(--ink);
-    background: transparent;
-    margin: 0.2rem 0 0.3rem 0;
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--border-strong);
+    color: var(--muted);
+    background: hsla(220, 24%, 92%, 0.04);
+    margin: 0.15rem 0 0.35rem 0;
 }
-.rail-chip.pg { border-color: var(--emerald); color: var(--emerald); }
-.rail-chip.upload { border-color: var(--ochre); color: var(--ochre); }
+.rail-chip.pg {
+    border-color: hsla(158, 64%, 48%, 0.4);
+    color: var(--positive);
+    background: var(--positive-soft);
+}
+.rail-chip.upload {
+    border-color: hsla(38, 92%, 58%, 0.4);
+    color: var(--warning);
+    background: var(--warning-soft);
+}
 
-/* Editorial alert / callout bar */
+/* Callouts */
 .ledger-notice {
-    border-left: 3px solid var(--crimson);
-    background: #FDF7F6;
-    border-top: 1px solid #F2DCDA;
-    border-right: 1px solid #F2DCDA;
-    border-bottom: 1px solid #F2DCDA;
-    padding: 0.78rem 1.05rem;
+    border: 1px solid hsla(4, 78%, 60%, 0.32);
+    border-left: 3px solid var(--danger);
+    background: hsla(4, 78%, 60%, 0.08);
+    backdrop-filter: blur(12px);
+    border-radius: 11px;
+    padding: 0.82rem 1.05rem;
     font-size: 0.85rem;
-    color: #7A1C16;
-    margin-bottom: 1.2rem;
+    color: hsl(4, 80%, 84%);
+    margin-bottom: 1.25rem;
     line-height: 1.5;
 }
 .ledger-note {
-    border-left: 3px solid var(--emerald);
-    background: #F4F8F6;
-    border-top: 1px solid #D7E5DE;
-    border-right: 1px solid #D7E5DE;
-    border-bottom: 1px solid #D7E5DE;
-    padding: 0.78rem 1.05rem;
+    border: 1px solid hsla(172, 68%, 48%, 0.28);
+    border-left: 3px solid var(--accent);
+    background: hsla(172, 68%, 48%, 0.07);
+    backdrop-filter: blur(12px);
+    border-radius: 11px;
+    padding: 0.82rem 1.05rem;
     font-size: 0.84rem;
-    color: #164437;
+    color: hsl(172, 36%, 86%);
     margin: 0.75rem 0 1rem;
     line-height: 1.55;
 }
@@ -523,89 +596,84 @@ hr {
     grid-template-columns: 1.4fr 0.1fr 1fr;
     gap: 0.6rem;
     align-items: center;
-    background: var(--surface);
-    border: 1px solid var(--rule);
-    padding: 0.85rem 1.15rem;
-    margin-bottom: 1.2rem;
+    background: var(--glass);
+    backdrop-filter: blur(16px);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 0.9rem 1.2rem;
+    margin-bottom: 1.25rem;
 }
 .win-block-tag {
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 0.64rem;
+    font-size: 0.66rem;
+    font-weight: 600;
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--subtle);
 }
 .win-block-main {
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 0.85rem;
+    font-family: 'Outfit', 'Inter', sans-serif;
+    font-size: 0.92rem;
     font-weight: 600;
     color: var(--ink);
-    margin-top: 0.15rem;
+    margin-top: 0.18rem;
 }
 .win-arrow {
     text-align: center;
-    font-family: 'JetBrains Mono', monospace;
-    color: var(--subtle);
-    font-size: 1rem;
+    color: var(--accent);
+    font-size: 1.15rem;
+    font-weight: 600;
 }
 
-/* Simulator readout card */
+/* Simulator glass panel */
 .sim-panel {
-    background: var(--surface);
-    border: 1px solid var(--ink);
+    background: var(--glass);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border: 1px solid var(--border-strong);
+    border-radius: 14px;
     padding: 1.45rem 1.55rem;
+    box-shadow: 0 16px 36px hsla(228, 45%, 2%, 0.42);
+    transition: all 0.2s ease-in-out;
 }
+.sim-panel:hover { border-color: var(--border-hover); }
 .sim-prob {
-    font-family: 'JetBrains Mono', monospace;
+    font-family: 'Outfit', 'Inter', sans-serif;
     font-size: 3.1rem;
-    font-weight: 600;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
     letter-spacing: -0.04em;
     line-height: 1.05;
-    margin: 0.25rem 0 0.2rem 0;
+    margin: 0.28rem 0 0.2rem 0;
 }
 .sim-bar-track {
     width: 100%;
-    height: 6px;
-    background: #ECE8E0;
-    margin: 0.85rem 0 1rem 0;
+    height: 7px;
+    background: hsla(220, 24%, 92%, 0.08);
+    border-radius: 999px;
+    overflow: hidden;
+    margin: 0.9rem 0 1rem 0;
 }
-.sim-bar-fill { height: 100%; transition: width 180ms ease; }
+.sim-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    transition: width 0.2s ease-in-out;
+}
 .sim-kv {
     display: flex;
     justify-content: space-between;
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 0.78rem;
-    padding: 0.35rem 0;
-    border-bottom: 1px solid #F0EDE6;
+    font-size: 0.81rem;
+    padding: 0.42rem 0;
+    border-bottom: 1px solid hsla(220, 24%, 92%, 0.06);
     color: var(--muted);
 }
-.sim-kv b { color: var(--ink); }
-
-/* Quiet native metric fallback if used */
-[data-testid="stMetric"] {
-    background: var(--surface);
-    border: 1px solid var(--rule);
-    border-radius: 2px;
-    padding: 0.85rem 1rem;
-}
-[data-testid="stMetricLabel"] {
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 0.66rem;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: var(--subtle);
-}
-[data-testid="stMetricValue"] {
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 1.4rem;
+.sim-kv b {
     color: var(--ink);
+    font-variant-numeric: tabular-nums;
 }
 
 @media (max-width: 900px) {
     .wf-grid { grid-template-columns: 1fr; }
-    .wf-col { border-right: none; border-bottom: 1px solid var(--rule); padding: 1.1rem 0; }
     .kpi-strip { grid-template-columns: repeat(2, 1fr); }
-    .kpi-cell { border-bottom: 1px solid var(--rule); }
 }
 </style>
 """, unsafe_allow_html=True)
@@ -1206,12 +1274,12 @@ def page_overview(filtered_rfm, filtered_tx, full_rfm, mode):
         line = _apply_editorial_chart(
             alt.Chart(mrr)
             .mark_area(
-                line={"color": INK, "strokeWidth": 1.8},
+                line={"color": ACCENT, "strokeWidth": 2.2},
                 color=alt.Gradient(
                     gradient="linear",
                     stops=[
-                        alt.GradientStop(color="rgba(20, 20, 19, 0.12)", offset=0),
-                        alt.GradientStop(color="rgba(20, 20, 19, 0.0)", offset=1),
+                        alt.GradientStop(color="rgba(39, 206, 183, 0.28)", offset=0),
+                        alt.GradientStop(color="rgba(39, 206, 183, 0.0)", offset=1),
                     ],
                     x1=1, x2=1, y1=1, y2=0,
                 ),
@@ -1431,14 +1499,14 @@ def _render_simulator_fragment(
             f'<div class="sim-panel">'
             f'<div class="win-block-tag">Predicted 90-day churn probability{elig_note}</div>'
             f'<div class="sim-prob" style="color:{color};">{prob:.1%}</div>'
-            f'<div style="font-family:JetBrains Mono,monospace;font-size:0.78rem;color:{color};text-transform:uppercase;letter-spacing:0.06em;">'
+            f'<div style="font-family:Inter,sans-serif;font-size:0.78rem;font-weight:600;color:{color};text-transform:uppercase;letter-spacing:0.06em;">'
             f'{tier} risk · {seg_name}</div>'
             f'<div class="sim-bar-track"><div class="sim-bar-fill" style="width:{prob * 100:.1f}%;background:{color};"></div></div>'
             f'<div class="sim-kv"><span>RFM Score</span><b>{r_sc}{f_sc}{m_sc}</b></div>'
             f'<div class="sim-kv"><span>Avg Order Value</span><b>${sim_aov:,.2f}</b></div>'
             f'<div class="sim-kv"><span>Cadence</span><b>{order_rate:.2f} orders/mo</b></div>'
-            f'<div style="font-size:0.83rem;color:#44403C;margin-top:0.85rem;line-height:1.5;">'
-            f'<b>Suggested action:</b> {PLAYBOOKS[seg_name]}</div>'
+            f'<div style="font-size:0.83rem;color:#A3AEC2;margin-top:0.85rem;line-height:1.5;">'
+            f'<b style="color:#F1F3F7;">Suggested action:</b> {PLAYBOOKS[seg_name]}</div>'
             f'</div>',
             unsafe_allow_html=True,
         )
@@ -1567,7 +1635,7 @@ def page_churn(filtered_rfm, full_rfm, model_res, model_error):
             ])
             shap_chart = _apply_editorial_chart(
                 alt.Chart(shap_df)
-                .mark_bar(cornerRadiusEnd=2, color=INK, height=16)
+                .mark_bar(cornerRadiusEnd=4, color=ACCENT, height=16)
                 .encode(
                     x=alt.X("Importance:Q", title="Mean |SHAP| impact"),
                     y=alt.Y("Feature:N", sort="-x", title=None),
@@ -1600,7 +1668,7 @@ def page_churn(filtered_rfm, full_rfm, model_res, model_error):
                     "RiskTier:N",
                     scale=alt.Scale(
                         domain=["Low", "Medium", "High"],
-                        range=[EMERALD, OCHRE, CRIMSON],
+                        range=[POSITIVE, WARNING, DANGER],
                     ),
                     legend=None,
                 ),
@@ -1678,9 +1746,9 @@ def page_cohort(cohort: pd.DataFrame, filtered_count: int, total_count: int):
         decay_chart = _apply_editorial_chart(
             alt.Chart(avg_decay)
             .mark_line(
-                point=alt.OverlayMarkDef(color=EMERALD, size=48, filled=True),
-                color=EMERALD,
-                strokeWidth=2.1,
+                point=alt.OverlayMarkDef(color=ACCENT, size=54, filled=True),
+                color=ACCENT,
+                strokeWidth=2.3,
             )
             .encode(
                 x=alt.X("month_index:Q", title="Months since first order"),
