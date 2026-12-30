@@ -77,15 +77,29 @@ def test_build_feature_matrix_excludes_pii_and_computes_behavioral_features():
     from src.pipeline.churn_predictor import FEATURE_COLUMNS, build_feature_matrix
     raw = sample_transactions().iloc[:3].copy()
     rfm = customer_rfm(raw, "2026-06-18")
-    matrix = build_feature_matrix(rfm, raw)
+    matrix = build_feature_matrix(rfm, raw, "2026-06-18")
     assert list(matrix.columns) == ["customer_id", *FEATURE_COLUMNS]
     for banned in ("name", "email", "address", "country"):
         assert banned not in [c.lower() for c in matrix.columns]
     cust10 = matrix.loc[matrix.customer_id == 10].iloc[0]
     assert cust10["avg_order_value"] == 75.0
     assert cust10["purchase_interval_avg"] == 40.0
+    assert cust10["category_count"] == 1.0
+    assert cust10["tenure_days"] == 48.0
     cust11 = matrix.loc[matrix.customer_id == 11].iloc[0]
     assert cust11["purchase_interval_avg"] == 0.0
+
+
+def test_temporal_dataset_has_no_future_data_in_features():
+    from src.database.generate_synthetic_data import generate_data
+    from src.pipeline.churn_predictor import build_temporal_dataset
+    _, raw = generate_data(n_customers=200, seed=42, write_files=False)
+    eligible, meta = build_temporal_dataset(raw, snapshot_date="2026-06-18", horizon_days=90)
+    assert meta["mode"] == "temporal_forward"
+    assert meta["cutoff_date"] == "2026-03-20"
+    assert len(eligible) > 20
+    assert (eligible["Frequency"] >= 2).all()
+    assert eligible["churn"].isin([0, 1]).all()
 
 
 def test_in_memory_generator_is_reproducible_and_no_disk_write():
@@ -99,8 +113,9 @@ def test_in_memory_generator_is_reproducible_and_no_disk_write():
 def test_train_models_selects_threshold_from_oof_train_not_test():
     from src.database.generate_synthetic_data import generate_data
     from src.pipeline.churn_predictor import train_models
-    _, raw = generate_data(n_customers=120, seed=42, write_files=False)
+    _, raw = generate_data(n_customers=200, seed=42, write_files=False)
     res = train_models(raw)
+    assert res["training_mode"] == "temporal_forward"
     assert "oof_train" in res["threshold_source"]
     assert "leakage_note" in res
     assert "baseline" in res and "xgboost" in res

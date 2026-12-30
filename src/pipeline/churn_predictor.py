@@ -1,19 +1,28 @@
 #!/usr/bin/env python
-"""Reproducible Logistic Regression baseline and XGBoost churn model."""
+"""Leak-free temporal Logistic Regression baseline and XGBoost churn model (V1.1).
+
+Follows docs/09-metrics-catalog.md and docs/07-churn-model.md:
+  - Observation window: transactions <= (snapshot_date - horizon_days)
+  - Eligible cohort: repeat buyers observed with Frequency >= 2 in the observation window
+  - Outcome window: (cutoff_date, snapshot_date] — y = 1 if zero orders in future window
+  - Current scoring: applies trained model to full-history features as of snapshot_date
+"""
 from __future__ import annotations
-from pathlib import Path
+
 import json
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
-    roc_auc_score,
-    precision_score,
-    recall_score,
+    average_precision_score,
     confusion_matrix,
     precision_recall_curve,
-    average_precision_score,
+    precision_score,
+    recall_score,
+    roc_auc_score,
 )
 from sklearn.model_selection import (
     StratifiedKFold,
@@ -23,57 +32,160 @@ from sklearn.model_selection import (
 )
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
+
 from .data_quality import clean_transactions
-from .rfm_analysis import customer_rfm, classify_risk_tier_series, DEFAULT_SNAPSHOT
+from .rfm_analysis import DEFAULT_SNAPSHOT, classify_risk_tier_series, customer_rfm
 
 RANDOM_STATE = 42
+DEFAULT_HORIZON_DAYS = 90
+MIN_ELIGIBLE_FREQUENCY = 2
+
 FEATURE_COLUMNS = [
     "Recency",
     "Frequency",
     "Monetary",
     "avg_order_value",
     "purchase_interval_avg",
+    "tenure_days",
+    "order_rate_per_month",
+    "category_count",
     "R_score",
     "F_score",
     "M_score",
 ]
-LEAKAGE_NOTE = (
-    "V1 churn label uses frequency >= 2 AND recency >= 90 while behavioral RFM "
-    "features include Recency and Frequency. Metrics demonstrate pipeline correctness "
-    "and reproducibility, not forward-looking production forecasting. A production "
-    "model should separate an earlier observation window from a future outcome window."
+
+TEMPORAL_NOTE = (
+    "Leak-free temporal split: all behavioral features come strictly from the observation "
+    "window (<= cutoff date), and churn outcomes are observed strictly in the subsequent "
+    "future horizon window (zero future information in features). Predictions are generated "
+    "on synthetic data for analytics validation, not live retailer causality."
+)
+
+FALLBACK_NOTE = (
+    "Dataset history was too short for a temporal observation/outcome split with both "
+    "classes, so the model fell back to the V1 snapshot rule (frequency >= 2 AND recency >= 90). "
+    "Treat fallback metrics as a pipeline demonstration only."
 )
 
 
 def compute_purchase_intervals(transactions: pd.DataFrame) -> pd.Series:
     """Average days between consecutive purchases per customer (0.0 for single-order)."""
-    tx, _ = clean_transactions(transactions)
-    ordered = tx.sort_values(["customer_id", "transaction_date"])
+    ordered = transactions.sort_values(["customer_id", "transaction_date"])
     gaps = ordered.groupby("customer_id")["transaction_date"].diff().dt.total_seconds() / 86400.0
     return gaps.groupby(ordered["customer_id"]).mean().fillna(0.0).rename("purchase_interval_avg")
 
 
-def build_feature_matrix(rfm: pd.DataFrame, transactions: pd.DataFrame | None = None) -> pd.DataFrame:
-    """Build non-PII behavioral feature matrix matching FEATURE_COLUMNS."""
+def build_snapshot_features(
+    transactions: pd.DataFrame,
+    cutoff_date: str | pd.Timestamp = DEFAULT_SNAPSHOT,
+) -> pd.DataFrame:
+    """Compute all 11 non-PII behavioral features strictly using orders <= cutoff_date."""
+    tx, _ = clean_transactions(transactions)
+    cutoff = pd.Timestamp(cutoff_date)
+    window = tx[tx["transaction_date"] <= cutoff].copy()
+    if window.empty:
+        return pd.DataFrame(columns=["customer_id", *FEATURE_COLUMNS])
+
+    rfm = customer_rfm(window, cutoff)
+    first_tx = window.groupby("customer_id")["transaction_date"].min().rename("first_transaction")
+    cat_cnt = window.groupby("customer_id")["category"].nunique().rename("category_count")
+    intervals = compute_purchase_intervals(window)
+
+    features = rfm[["customer_id", "Recency", "Frequency", "Monetary", "R_score", "F_score", "M_score"]].copy()
+    features = features.merge(first_tx, on="customer_id", how="left")
+    features = features.merge(cat_cnt, on="customer_id", how="left")
+    features = features.merge(intervals, on="customer_id", how="left")
+
+    features["avg_order_value"] = (
+        features["Monetary"] / features["Frequency"].replace(0, np.nan)
+    ).fillna(0.0)
+    features["purchase_interval_avg"] = features["purchase_interval_avg"].fillna(0.0)
+    features["tenure_days"] = (
+        (cutoff - pd.to_datetime(features["first_transaction"])).dt.days.clip(lower=0).astype(float)
+    )
+    features["order_rate_per_month"] = (
+        features["Frequency"] / np.maximum(features["tenure_days"] / 30.0, 1.0)
+    )
+    features["category_count"] = features["category_count"].fillna(1).astype(float)
+    return features[["customer_id", *FEATURE_COLUMNS]].sort_values("customer_id").reset_index(drop=True)
+
+
+def build_feature_matrix(
+    rfm: pd.DataFrame,
+    transactions: pd.DataFrame | None = None,
+    snapshot_date: str | pd.Timestamp = DEFAULT_SNAPSHOT,
+) -> pd.DataFrame:
+    """Build non-PII behavioral feature matrix matching FEATURE_COLUMNS aligned to rfm."""
+    if transactions is not None:
+        snap_feats = build_snapshot_features(transactions, snapshot_date)
+        aligned = rfm[["customer_id"]].merge(snap_feats, on="customer_id", how="left")
+        return aligned[["customer_id", *FEATURE_COLUMNS]].fillna(0.0)
+
     features = rfm[["customer_id", "Recency", "Frequency", "Monetary", "R_score", "F_score", "M_score"]].copy()
     features["avg_order_value"] = (
         features["Monetary"] / features["Frequency"].replace(0, np.nan)
     ).fillna(0.0)
-    if transactions is not None:
-        intervals = compute_purchase_intervals(transactions)
-        features = features.merge(intervals, on="customer_id", how="left")
-        features["purchase_interval_avg"] = features["purchase_interval_avg"].fillna(0.0)
-    else:
-        features["purchase_interval_avg"] = 0.0
+    features["purchase_interval_avg"] = 0.0
+    features["tenure_days"] = features["Recency"].astype(float)
+    features["order_rate_per_month"] = features["Frequency"].astype(float)
+    features["category_count"] = 1.0
     return features[["customer_id", *FEATURE_COLUMNS]]
 
 
-def build_features(transactions: pd.DataFrame, snapshot_date=DEFAULT_SNAPSHOT) -> pd.DataFrame:
+def build_temporal_dataset(
+    transactions: pd.DataFrame,
+    snapshot_date: str | pd.Timestamp = DEFAULT_SNAPSHOT,
+    horizon_days: int = DEFAULT_HORIZON_DAYS,
+    min_frequency: int = MIN_ELIGIBLE_FREQUENCY,
+) -> tuple[pd.DataFrame, dict]:
+    """Build leak-free observation-window features and future-window churn outcome."""
+    tx, _ = clean_transactions(transactions)
+    snap = pd.Timestamp(snapshot_date)
+    cutoff = snap - pd.Timedelta(days=horizon_days)
+
+    obs_features = build_snapshot_features(tx, cutoff)
+    if obs_features.empty:
+        return pd.DataFrame(columns=["customer_id", *FEATURE_COLUMNS, "churn"]), {
+            "mode": "temporal_forward",
+            "cutoff_date": cutoff.strftime("%Y-%m-%d"),
+            "snapshot_date": snap.strftime("%Y-%m-%d"),
+            "horizon_days": int(horizon_days),
+            "min_frequency": int(min_frequency),
+            "eligible_customers": 0,
+        }
+
+    future_tx = tx[(tx["transaction_date"] > cutoff) & (tx["transaction_date"] <= snap)]
+    future_buyers = set(future_tx["customer_id"].unique())
+
+    eligible = obs_features[obs_features["Frequency"] >= min_frequency].copy().reset_index(drop=True)
+    eligible["churn"] = (~eligible["customer_id"].isin(future_buyers)).astype(int)
+
+    meta = {
+        "mode": "temporal_forward",
+        "cutoff_date": cutoff.strftime("%Y-%m-%d"),
+        "snapshot_date": snap.strftime("%Y-%m-%d"),
+        "horizon_days": int(horizon_days),
+        "min_frequency": int(min_frequency),
+        "eligible_customers": int(len(eligible)),
+        "note": TEMPORAL_NOTE,
+    }
+    return eligible, meta
+
+
+def build_features(
+    transactions: pd.DataFrame,
+    snapshot_date: str | pd.Timestamp = DEFAULT_SNAPSHOT,
+    horizon_days: int = DEFAULT_HORIZON_DAYS,
+) -> pd.DataFrame:
+    """Return the temporal training dataset when viable, else fallback snapshot labels."""
+    dataset, _ = build_temporal_dataset(transactions, snapshot_date, horizon_days)
+    if len(dataset) >= 20 and dataset["churn"].nunique() == 2 and dataset["churn"].value_counts().min() >= 5:
+        return dataset
+
+    snap_feats = build_snapshot_features(transactions, snapshot_date)
     rfm = customer_rfm(transactions, snapshot_date)
-    # Only behavioral features are used. RFM values are calculated from transactions, not PII.
-    features = build_feature_matrix(rfm, transactions)
-    features["churn"] = rfm["ChurnEvent"].values
-    return features
+    merged = snap_feats.merge(rfm[["customer_id", "ChurnEvent"]], on="customer_id", how="inner")
+    return merged.rename(columns={"ChurnEvent": "churn"})
 
 
 def _pipeline(model) -> Pipeline:
@@ -115,8 +227,34 @@ def select_business_threshold(y_true, probabilities, minimum_recall=0.80):
     return max(candidates, key=lambda item: (item[0], item[2]))[2]
 
 
-def train_models(transactions: pd.DataFrame, snapshot_date=DEFAULT_SNAPSHOT, threshold=None) -> dict:
-    features = build_features(transactions, snapshot_date)
+def train_models(
+    transactions: pd.DataFrame,
+    snapshot_date: str | pd.Timestamp = DEFAULT_SNAPSHOT,
+    threshold: float | None = None,
+    horizon_days: int = DEFAULT_HORIZON_DAYS,
+) -> dict:
+    dataset, window_meta = build_temporal_dataset(transactions, snapshot_date, horizon_days)
+    if len(dataset) >= 20 and dataset["churn"].nunique() == 2 and dataset["churn"].value_counts().min() >= 5:
+        features = dataset
+        training_mode = "temporal_forward"
+        note = TEMPORAL_NOTE
+    else:
+        snap_feats = build_snapshot_features(transactions, snapshot_date)
+        rfm = customer_rfm(transactions, snapshot_date)
+        features = snap_feats.merge(rfm[["customer_id", "ChurnEvent"]], on="customer_id", how="inner")
+        features = features.rename(columns={"ChurnEvent": "churn"})
+        training_mode = "snapshot_fallback_demo"
+        note = FALLBACK_NOTE
+        window_meta = {
+            "mode": training_mode,
+            "cutoff_date": pd.Timestamp(snapshot_date).strftime("%Y-%m-%d"),
+            "snapshot_date": pd.Timestamp(snapshot_date).strftime("%Y-%m-%d"),
+            "horizon_days": int(horizon_days),
+            "min_frequency": MIN_ELIGIBLE_FREQUENCY,
+            "eligible_customers": int(len(features)),
+            "note": FALLBACK_NOTE,
+        }
+
     x = features[FEATURE_COLUMNS]
     y = features["churn"]
     imbalance = {
@@ -170,6 +308,8 @@ def train_models(transactions: pd.DataFrame, snapshot_date=DEFAULT_SNAPSHOT, thr
     baseline_metrics = evaluate(baseline, x_test, y_test, threshold)
     baseline_metrics["cv_roc_auc"] = baseline_cv_auc
     result = {
+        "training_mode": training_mode,
+        "window": window_meta,
         "feature_columns": list(FEATURE_COLUMNS),
         "threshold": float(threshold),
         "threshold_source": threshold_source,
@@ -179,7 +319,7 @@ def train_models(transactions: pd.DataFrame, snapshot_date=DEFAULT_SNAPSHOT, thr
             "train_rows": int(len(x_train)),
             "test_rows": int(len(x_test)),
         },
-        "leakage_note": LEAKAGE_NOTE,
+        "leakage_note": note,
         "imbalance": imbalance,
         "baseline": baseline_metrics,
     }
@@ -192,6 +332,7 @@ def train_models(transactions: pd.DataFrame, snapshot_date=DEFAULT_SNAPSHOT, thr
             learning_rate=0.05,
             subsample=0.85,
             colsample_bytree=0.85,
+            reg_lambda=1.5,
             eval_metric="logloss",
             random_state=RANDOM_STATE,
             n_jobs=1,
@@ -262,20 +403,21 @@ def attach_churn_probabilities(rfm, model, features):
     output = rfm.copy()
     output["ChurnProbability"] = probabilities
     output["RiskTier"] = classify_risk_tier_series(output["ChurnProbability"])
+    output["ModelEligible"] = output["Frequency"] >= MIN_ELIGIBLE_FREQUENCY
     return output
 
 
-def run_churn_pipeline(transactions, snapshot_date=DEFAULT_SNAPSHOT, db_writeback=False):
-    """Train models, attach primary probabilities, and optionally write analytics outputs."""
-    features = build_features(transactions, snapshot_date)
-    result = train_models(transactions, snapshot_date)
+def run_churn_pipeline(transactions, snapshot_date=DEFAULT_SNAPSHOT, db_writeback=False, horizon_days=DEFAULT_HORIZON_DAYS):
+    """Train temporal churn model, score current customers, and optionally write to DB."""
+    result = train_models(transactions, snapshot_date, horizon_days=horizon_days)
     primary = result["models"].get("xgboost")
     if primary is None:
         raise RuntimeError("XGBoost primary model is required for the V1 pipeline")
-    model_features = features[FEATURE_COLUMNS]
-    output = attach_churn_probabilities(customer_rfm(transactions, snapshot_date), primary, model_features)
+    rfm = customer_rfm(transactions, snapshot_date)
+    scoring_features = build_feature_matrix(rfm, transactions, snapshot_date)[FEATURE_COLUMNS]
+    output = attach_churn_probabilities(rfm, primary, scoring_features)
     try:
-        result["shap"] = shap_explanations(primary, model_features.head(min(200, len(model_features))))
+        result["shap"] = shap_explanations(primary, scoring_features.head(min(200, len(scoring_features))))
     except Exception as exc:
         result["shap"] = {"error": str(exc), "global_mean_abs": {}, "local": []}
     if db_writeback:
