@@ -47,13 +47,73 @@ def test_segment_export_has_required_columns(tmp_path):
 
 
 def test_business_threshold_preserves_recall_target():
+    from sklearn.metrics import recall_score
     from src.pipeline.churn_predictor import select_business_threshold
-    threshold = select_business_threshold(
-        pd.Series([0, 0, 1, 1]),
-        pd.Series([0.10, 0.40, 0.60, 0.90]),
-        minimum_recall=0.50,
-    )
+    y_true = pd.Series([0, 0, 1, 1, 0, 1])
+    probs = pd.Series([0.10, 0.35, 0.55, 0.90, 0.40, 0.70])
+    threshold = select_business_threshold(y_true, probs, minimum_recall=0.66)
+    preds = (probs >= threshold).astype(int)
     assert 0.0 <= threshold <= 1.0
+    assert recall_score(y_true, preds) >= 0.66
+
+
+def test_risk_tier_canonical_boundaries():
+    from src.pipeline.rfm_analysis import classify_risk_tier
+    assert classify_risk_tier(0.0) == "Low"
+    assert classify_risk_tier(0.3299) == "Low"
+    assert classify_risk_tier(0.33) == "Medium"
+    assert classify_risk_tier(0.66) == "Medium"
+    assert classify_risk_tier(0.6601) == "High"
+    assert classify_risk_tier(1.0) == "High"
+
+
+def test_clean_transactions_raises_clear_error_on_missing_columns():
+    import pytest
+    with pytest.raises(ValueError, match="Missing required transaction columns"):
+        clean_transactions(pd.DataFrame({"customer_id": [1], "order_amount": [10]}))
+
+
+def test_build_feature_matrix_excludes_pii_and_computes_behavioral_features():
+    from src.pipeline.churn_predictor import FEATURE_COLUMNS, build_feature_matrix
+    raw = sample_transactions().iloc[:3].copy()
+    rfm = customer_rfm(raw, "2026-06-18")
+    matrix = build_feature_matrix(rfm, raw)
+    assert list(matrix.columns) == ["customer_id", *FEATURE_COLUMNS]
+    for banned in ("name", "email", "address", "country"):
+        assert banned not in [c.lower() for c in matrix.columns]
+    cust10 = matrix.loc[matrix.customer_id == 10].iloc[0]
+    assert cust10["avg_order_value"] == 75.0
+    assert cust10["purchase_interval_avg"] == 40.0
+    cust11 = matrix.loc[matrix.customer_id == 11].iloc[0]
+    assert cust11["purchase_interval_avg"] == 0.0
+
+
+def test_in_memory_generator_is_reproducible_and_no_disk_write():
+    from src.database.generate_synthetic_data import generate_data
+    c1, t1 = generate_data(n_customers=25, seed=42, write_files=False)
+    c2, t2 = generate_data(n_customers=25, seed=42, write_files=False)
+    pd.testing.assert_frame_equal(c1, c2)
+    pd.testing.assert_frame_equal(t1, t2)
+
+
+def test_train_models_selects_threshold_from_oof_train_not_test():
+    from src.database.generate_synthetic_data import generate_data
+    from src.pipeline.churn_predictor import train_models
+    _, raw = generate_data(n_customers=120, seed=42, write_files=False)
+    res = train_models(raw)
+    assert "oof_train" in res["threshold_source"]
+    assert "leakage_note" in res
+    assert "baseline" in res and "xgboost" in res
+    assert res["baseline"]["cv_roc_auc"] is not None
+    assert res["xgboost"]["cv_roc_auc"] is not None
+
+
+def test_cohort_heatmap_style_renders_with_matplotlib():
+    from src.pipeline.rfm_analysis import cohort_retention
+    cohort = cohort_retention(sample_transactions().iloc[:3].copy())
+    pivoted = cohort.pivot(index="cohort_month", columns="month_index", values="retention_rate")
+    html = pivoted.style.format("{:.0%}", na_rep="—").background_gradient(cmap="YlGn", vmin=0, vmax=1, axis=None).to_html()
+    assert "<table" in html
 
 
 
@@ -104,6 +164,9 @@ def test_eda_analysis_calculates_valid_metrics(tmp_path):
     results = run_eda(excel_path, snapshot_date="2026-06-18")
     assert "welch_ttest" in results
     assert "churn_rate_ci_95" in results
+    assert results["churn_rate_ci_95"]["method"] == "wilson"
+    assert "skewness" in results
+    assert "correlation_matrix" in results
     assert 0.0 <= results["churn_rate_ci_95"]["estimate"] <= 1.0
 
 

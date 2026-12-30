@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 from statsmodels.stats.multicomp import pairwise_tukeyhsd
+from statsmodels.stats.proportion import proportion_confint
 from .data_quality import read_transactions, clean_transactions
 from .rfm_analysis import customer_rfm
 
@@ -28,8 +29,8 @@ def iqr_summary(series):
     return {"q1": float(q1), "q3": float(q3), "lower_bound": float(lower),
             "upper_bound": float(upper), "outlier_count": int(mask.sum())}
 
-def run_eda(path, snapshot_date="2026-06-18"):
-    transactions, cleaning = clean_transactions(read_transactions(path))
+def run_eda_on_frame(frame: pd.DataFrame, snapshot_date="2026-06-18"):
+    transactions, cleaning = clean_transactions(frame)
     rfm = customer_rfm(transactions, snapshot_date)
     transactions["month"] = pd.to_datetime(transactions["transaction_date"]).dt.to_period("M").astype(str)
     by_category = transactions.groupby("category", dropna=False)["order_amount"].agg(["count", "sum", "mean"]).reset_index()
@@ -54,17 +55,28 @@ def run_eda(path, snapshot_date="2026-06-18"):
     churned_eligible = int(eligible["ChurnEvent"].sum()) if not eligible.empty else 0
     n_eligible = len(eligible)
     proportion = churned_eligible / n_eligible if n_eligible else 0.0
-    margin = 1.96 * np.sqrt(proportion * (1 - proportion) / n_eligible) if n_eligible else 0.0
+    if n_eligible:
+        ci_lower, ci_upper = proportion_confint(churned_eligible, n_eligible, alpha=0.05, method="wilson")
+    else:
+        ci_lower, ci_upper = 0.0, 0.0
     if anova is not None and len(groups) >= 2:
         df_between = len(groups) - 1
-        df_within = len(rfm) - len(groups)
-        anova_eta_squared = float((anova.statistic * df_between) / (anova.statistic * df_between + df_within))
+        n_total = sum(len(values) for values in groups)
+        df_within = n_total - len(groups)
+        anova_eta_squared = float((anova.statistic * df_between) / (anova.statistic * df_between + df_within)) if df_within > 0 else 0.0
     else:
         anova_eta_squared = None
+    corr_frame = rfm[["Recency", "Frequency", "Monetary"]].copy()
+    corr_frame["avg_order_value"] = rfm["Monetary"] / rfm["Frequency"].replace(0, np.nan)
     return {
         "cleaning": cleaning,
         "shape": {"transactions": int(len(transactions)), "customers": int(len(rfm))},
         "descriptive": transactions[["order_amount", "item_count"]].describe().to_dict(),
+        "skewness": {
+            "order_amount": float(transactions["order_amount"].skew()),
+            "item_count": float(transactions["item_count"].skew()),
+        },
+        "correlation_matrix": corr_frame.corr().round(4).to_dict(),
         "outliers": {"order_amount": iqr_summary(transactions["order_amount"]),
                      "item_count": iqr_summary(transactions["item_count"])},
         "category_summary": by_category.to_dict("records"),
@@ -77,10 +89,15 @@ def run_eda(path, snapshot_date="2026-06-18"):
         "tukey_hsd": tukey_records,
         "chi_square": None if chi is None else {"statistic": float(chi[0]), "pvalue": float(chi[1]),
                                                 "degrees_of_freedom": int(chi[2])},
-        "churn_rate_ci_95": {"estimate": float(proportion), "lower": float(max(0.0, proportion - margin)),
-                             "upper": float(min(1.0, proportion + margin)), "n_eligible": n_eligible,
-                             "churned": churned_eligible, "total_customers": len(rfm)},
+        "churn_rate_ci_95": {"estimate": float(proportion), "lower": float(ci_lower),
+                             "upper": float(ci_upper), "method": "wilson",
+                             "n_eligible": n_eligible, "churned": churned_eligible,
+                             "total_customers": len(rfm)},
     }
+
+def run_eda(path, snapshot_date="2026-06-18"):
+    return run_eda_on_frame(read_transactions(path), snapshot_date)
+
 
 def main():
     root = Path(__file__).resolve().parents[2]

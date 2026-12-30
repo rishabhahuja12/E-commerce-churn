@@ -1,4 +1,4 @@
-from src.database.analytics import COHORT_SQL, RFM_SQL, write_customer_analytics
+from src.database.analytics import COHORT_SQL, RFM_SQL, TRANSACTIONS_SQL, write_customer_analytics
 from src.pipeline.validate_metrics import compare_cohort_frames, compare_customer_rfm
 import pandas as pd
 import pytest
@@ -6,8 +6,12 @@ import pytest
 def test_sql_queries_use_catalog_churn_definition():
     assert "frequency >= 2" in RFM_SQL
     assert "recency >= 90" in RFM_SQL
+    assert "ORDER BY recency DESC" in RFM_SQL
     assert "NTILE(5)" in RFM_SQL
     assert "month_index" in COHORT_SQL
+    assert "FROM raw_transactions" in TRANSACTIONS_SQL
+    assert "Needs Attention" in RFM_SQL
+    assert RFM_SQL.index("Needs Attention") < RFM_SQL.index("Loyal Customers")
 
 def test_writeback_rejects_incomplete_rfm():
     with pytest.raises(ValueError, match="missing columns"):

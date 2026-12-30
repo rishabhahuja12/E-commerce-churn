@@ -10,6 +10,21 @@ SEGMENT_ORDER = ["Champions", "Loyal Customers", "Promising / New", "Needs Atten
                  "Can't Lose Them", "At Risk", "Hibernating / Lost"]
 
 
+def classify_risk_tier(probability: float) -> str:
+    """Assign canonical risk tier from docs/09-metrics-catalog.md."""
+    prob = float(probability)
+    if prob < 0.33:
+        return "Low"
+    if prob <= 0.66:
+        return "Medium"
+    return "High"
+
+
+def classify_risk_tier_series(probabilities: pd.Series) -> pd.Series:
+    """Vectorized canonical risk tier assignment: Low <0.33, Medium 0.33-0.66, High >0.66."""
+    return probabilities.apply(classify_risk_tier)
+
+
 def customer_rfm(transactions: pd.DataFrame, snapshot_date: str | pd.Timestamp = DEFAULT_SNAPSHOT) -> pd.DataFrame:
     tx, _ = clean_transactions(transactions)
     snap = pd.Timestamp(snapshot_date)

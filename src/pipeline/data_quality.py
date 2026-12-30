@@ -30,11 +30,14 @@ def read_transactions(path: str | Path) -> pd.DataFrame:
 
 def clean_transactions(frame: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
     """Apply the documented Excel-equivalent transformations deterministically."""
+    missing = set(TRANSACTION_COLUMNS) - set(frame.columns)
+    if missing:
+        raise ValueError(f"Missing required transaction columns: {sorted(missing)}")
     before = len(frame)
     out = frame.copy()
     out["transaction_id"] = pd.to_numeric(out["transaction_id"], errors="raise").astype("int64")
     out["customer_id"] = pd.to_numeric(out["customer_id"], errors="raise").astype("int64")
-    out["transaction_date"] = pd.to_datetime(out["transaction_date"], errors="coerce", format="mixed")
+    out["transaction_date"] = _parse_dates(out["transaction_date"])
     out["order_amount"] = pd.to_numeric(out["order_amount"], errors="coerce")
     out["item_count"] = pd.to_numeric(out["item_count"], errors="coerce")
     out["category"] = out["category"].fillna("Uncategorized").astype(str).str.strip()

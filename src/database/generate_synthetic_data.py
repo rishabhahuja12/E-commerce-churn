@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 from faker import Faker
 
-def generate_data(n_customers=2000, snapshot_date_str="2026-06-18", seed=42):
+def generate_data(n_customers=2000, snapshot_date_str="2026-06-18", seed=42, write_files=True):
     # Set seeds for reproducibility
     np.random.seed(seed)
     random.seed(seed)
@@ -246,6 +246,9 @@ def generate_data(n_customers=2000, snapshot_date_str="2026-06-18", seed=42):
     df_transactions = df_transactions.sample(frac=1.0, random_state=seed).reset_index(drop=True)
     df_customers = df_customers.sample(frac=1.0, random_state=seed).reset_index(drop=True)
     
+    if not write_files:
+        return df_customers, df_transactions
+
     # Resolve output paths from the repository, not the caller working directory.
     root = __import__('pathlib').Path(__file__).resolve().parents[2]
     data_dir = root / 'data'
@@ -269,6 +272,7 @@ def generate_data(n_customers=2000, snapshot_date_str="2026-06-18", seed=42):
     print(f" - Negative order amounts: {n_neg}")
     print(f" - Zero order amounts: {n_zero}")
     print(f" - Missing categories: {n_null_cat}")
+    return df_customers, df_transactions
 
 if __name__ == '__main__':
     generate_data()

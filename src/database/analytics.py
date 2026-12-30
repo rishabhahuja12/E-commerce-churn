@@ -1,9 +1,32 @@
 """PostgreSQL analytics access and analytics-table write-back helpers."""
 from __future__ import annotations
 from datetime import date
+import os
 import pandas as pd
 from psycopg2.extras import execute_batch
+from src.pipeline.rfm_analysis import classify_risk_tier
 from .seed import get_db_connection
+
+TRANSACTIONS_SQL = """
+SELECT transaction_id, customer_id, transaction_date, order_amount, item_count, category
+FROM raw_transactions
+ORDER BY transaction_id
+"""
+
+
+def is_db_configured() -> bool:
+    """Return True when DATABASE_URL or discrete PostgreSQL env vars are present."""
+    if os.getenv("DATABASE_URL"):
+        return True
+    return all(os.getenv(key) for key in ("DB_NAME", "DB_USER", "DB_PASSWORD"))
+
+
+def load_transactions_from_postgres() -> pd.DataFrame:
+    conn = get_db_connection()
+    try:
+        return pd.read_sql_query(TRANSACTIONS_SQL, conn)
+    finally:
+        conn.close()
 
 RFM_SQL = """
 WITH customer_rfm AS (
@@ -83,12 +106,14 @@ def write_customer_analytics(rfm: pd.DataFrame) -> int:
     for row in rfm.itertuples(index=False):
         values = row._asdict()
         probability = values.get("ChurnProbability")
-        if probability is None:
+        if probability is None or pd.isna(probability):
             probability = float(values.get("ChurnEvent", 0))
-        risk = values.get("RiskTier", "High" if probability >= 0.66 else "Medium" if probability >= 0.33 else "Low")
-        records.append((values["customer_id"], int(values["Recency"]), int(values["Frequency"]),
+        risk = values.get("RiskTier")
+        if risk is None or pd.isna(risk):
+            risk = classify_risk_tier(probability)
+        records.append((int(values["customer_id"]), int(values["Recency"]), int(values["Frequency"]),
                         float(values["Monetary"]), str(values["RFM_Score"]), str(values["Segment"]),
-                        float(probability), risk))
+                        float(probability), str(risk)))
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
