@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { api } from './lib/api'
 import { SEGMENT_ORDER } from './lib/format'
+import HomeView from './views/HomeView'
 import OverviewView from './views/OverviewView'
 import SegmentsView from './views/SegmentsView'
 import ChurnView from './views/ChurnView'
@@ -29,6 +30,7 @@ const NAV_ITEMS = [
 const ALL_TIERS = ['Low', 'Medium', 'High']
 
 export default function App() {
+  const [screen, setScreen] = useState('home')
   const [nav, setNav] = useState('overview')
   const [mobileOpen, setMobileOpen] = useState(false)
   const [meta, setMeta] = useState(null)
@@ -95,6 +97,36 @@ export default function App() {
     setter((prev) => (prev.includes(item) ? prev.filter((x) => x !== item) : [...prev, item]))
   }
 
+  const handleSwitchPostgresFromHome = async () => {
+    try {
+      const updated = await api.switchSource('postgres', meta?.snapshot_date || '2026-06-18')
+      handleDataReload(updated)
+      setScreen('dashboard')
+    } catch (err) {
+      setError(err.message)
+      setScreen('dashboard')
+      setNav('pipeline')
+    }
+  }
+
+  if (screen === 'home') {
+    return (
+      <HomeView
+        meta={meta}
+        summary={summary}
+        onEnterDashboard={() => {
+          setNav('overview')
+          setScreen('dashboard')
+        }}
+        onOpenUpload={() => {
+          setNav('pipeline')
+          setScreen('dashboard')
+        }}
+        onSwitchPostgres={handleSwitchPostgresFromHome}
+      />
+    )
+  }
+
   const apiFilters = {
     segments: selectedSegments.length === 0 ? ['__none__'] : selectedSegments,
     tiers: selectedTiers.length === 0 ? ['__none__'] : selectedTiers,
@@ -104,14 +136,18 @@ export default function App() {
     <div className="flex flex-col h-full">
       <div className="px-4 pt-5 pb-4 border-b border-zinc-200">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
+          <button
+            onClick={() => setScreen('home')}
+            className="flex items-center gap-2 cursor-pointer group"
+            title="Back to home"
+          >
             <div className="w-6 h-6 rounded-md bg-zinc-950 text-white flex items-center justify-center">
               <BarChart3 className="w-3.5 h-3.5" />
             </div>
-            <span className="font-display text-base font-semibold tracking-tight text-zinc-950">
+            <span className="font-display text-base font-semibold tracking-tight text-zinc-950 group-hover:text-zinc-700 transition-colors">
               RetentionOS
             </span>
-          </div>
+          </button>
           <button
             onClick={() => setMobileOpen(false)}
             className="lg:hidden p-1 text-zinc-500 hover:text-zinc-950"
