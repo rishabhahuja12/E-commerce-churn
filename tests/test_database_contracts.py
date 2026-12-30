@@ -13,6 +13,30 @@ def test_sql_queries_use_catalog_churn_definition():
     assert "Needs Attention" in RFM_SQL
     assert RFM_SQL.index("Needs Attention") < RFM_SQL.index("Loyal Customers")
 
+
+def test_sql_queries_are_parameterized_and_writeback_is_idempotent():
+    import inspect
+    from src.database import analytics
+    assert "%s::timestamp" in RFM_SQL
+    source = inspect.getsource(analytics.write_customer_analytics)
+    assert "ON CONFLICT (customer_id) DO UPDATE" in source
+
+
+def test_db_connection_sets_explicit_timeouts(monkeypatch):
+    from src.database import seed
+    captured = {}
+
+    def fake_connect(*args, **kwargs):
+        captured["args"] = args
+        captured["kwargs"] = kwargs
+        return object()
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:pass@localhost:5432/testdb")
+    monkeypatch.setattr(seed.psycopg2, "connect", fake_connect)
+    seed.get_db_connection(connect_timeout=7, statement_timeout_ms=12000)
+    assert captured["kwargs"]["connect_timeout"] == 7
+    assert "statement_timeout=12000" in captured["kwargs"]["options"]
+
 def test_writeback_rejects_incomplete_rfm():
     with pytest.raises(ValueError, match="missing columns"):
         write_customer_analytics(pd.DataFrame({"customer_id": [1]}))

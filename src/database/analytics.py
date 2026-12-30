@@ -4,8 +4,11 @@ from datetime import date
 import os
 import pandas as pd
 from psycopg2.extras import execute_batch
+from src.pipeline.logging_config import get_logger, log_duration
 from src.pipeline.rfm_analysis import classify_risk_tier
-from .seed import get_db_connection
+from .seed import _read_config_value, get_db_connection
+
+LOGGER = get_logger("retention.database")
 
 TRANSACTIONS_SQL = """
 SELECT transaction_id, customer_id, transaction_date, order_amount, item_count, category
@@ -15,16 +18,17 @@ ORDER BY transaction_id
 
 
 def is_db_configured() -> bool:
-    """Return True when DATABASE_URL or discrete PostgreSQL env vars are present."""
-    if os.getenv("DATABASE_URL"):
+    """Return True when DATABASE_URL or discrete PostgreSQL config vars are present."""
+    if _read_config_value("DATABASE_URL"):
         return True
-    return all(os.getenv(key) for key in ("DB_NAME", "DB_USER", "DB_PASSWORD"))
+    return all(_read_config_value(key) for key in ("DB_NAME", "DB_USER", "DB_PASSWORD"))
 
 
 def load_transactions_from_postgres() -> pd.DataFrame:
     conn = get_db_connection()
     try:
-        return pd.read_sql_query(TRANSACTIONS_SQL, conn)
+        with log_duration(LOGGER, "postgres.load_transactions"):
+            return pd.read_sql_query(TRANSACTIONS_SQL, conn)
     finally:
         conn.close()
 
@@ -86,14 +90,16 @@ ORDER BY c.cohort_month, c.month_index
 def load_rfm_from_postgres(snapshot_date: str | date) -> pd.DataFrame:
     conn = get_db_connection()
     try:
-        return pd.read_sql_query(RFM_SQL, conn, params=[snapshot_date])
+        with log_duration(LOGGER, "postgres.load_rfm", snapshot_date=str(snapshot_date)):
+            return pd.read_sql_query(RFM_SQL, conn, params=[snapshot_date])
     finally:
         conn.close()
 
 def load_cohorts_from_postgres() -> pd.DataFrame:
     conn = get_db_connection()
     try:
-        return pd.read_sql_query(COHORT_SQL, conn)
+        with log_duration(LOGGER, "postgres.load_cohorts"):
+            return pd.read_sql_query(COHORT_SQL, conn)
     finally:
         conn.close()
 
@@ -116,20 +122,21 @@ def write_customer_analytics(rfm: pd.DataFrame) -> int:
                         float(probability), str(risk)))
     conn = get_db_connection()
     try:
-        with conn.cursor() as cur:
-            execute_batch(cur, """
-                INSERT INTO customer_analytics
-                    (customer_id, recency, frequency, monetary, rfm_score, rfm_segment,
-                     churn_probability, risk_tier, last_updated)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,CURRENT_TIMESTAMP)
-                ON CONFLICT (customer_id) DO UPDATE SET
-                    recency=EXCLUDED.recency, frequency=EXCLUDED.frequency,
-                    monetary=EXCLUDED.monetary, rfm_score=EXCLUDED.rfm_score,
-                    rfm_segment=EXCLUDED.rfm_segment,
-                    churn_probability=EXCLUDED.churn_probability,
-                    risk_tier=EXCLUDED.risk_tier, last_updated=CURRENT_TIMESTAMP
-            """, records)
-        conn.commit()
+        with log_duration(LOGGER, "postgres.write_customer_analytics", rows=len(records)):
+            with conn.cursor() as cur:
+                execute_batch(cur, """
+                    INSERT INTO customer_analytics
+                        (customer_id, recency, frequency, monetary, rfm_score, rfm_segment,
+                         churn_probability, risk_tier, last_updated)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,CURRENT_TIMESTAMP)
+                    ON CONFLICT (customer_id) DO UPDATE SET
+                        recency=EXCLUDED.recency, frequency=EXCLUDED.frequency,
+                        monetary=EXCLUDED.monetary, rfm_score=EXCLUDED.rfm_score,
+                        rfm_segment=EXCLUDED.rfm_segment,
+                        churn_probability=EXCLUDED.churn_probability,
+                        risk_tier=EXCLUDED.risk_tier, last_updated=CURRENT_TIMESTAMP
+                """, records)
+            conn.commit()
     except Exception:
         conn.rollback()
         raise

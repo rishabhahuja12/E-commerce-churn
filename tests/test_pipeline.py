@@ -131,6 +131,38 @@ def test_cohort_heatmap_style_renders_with_matplotlib():
     assert "<table" in html
 
 
+def test_structured_logger_emits_valid_json_with_duration(capsys):
+    import json
+    from src.pipeline.logging_config import get_logger, log_duration
+    logger = get_logger("retention.test_json")
+    logger.handlers.clear()
+    logger = get_logger("retention.test_json")
+    with log_duration(logger, "unit.op", rows=10):
+        pass
+    out = capsys.readouterr().out.strip().splitlines()[-1]
+    payload = json.loads(out)
+    assert payload["event"] == "unit.op"
+    assert payload["status"] == "ok"
+    assert payload["rows"] == 10
+    assert isinstance(payload["duration_ms"], (int, float))
+
+
+def test_upload_limits_and_pagination_contracts():
+    import pytest
+    from src.app.main import MAX_UPLOAD_BYTES, MAX_UPLOAD_ROWS, paginate_dataframe, validate_upload_limits
+    validate_upload_limits(b"ok", 10)
+    with pytest.raises(ValueError, match="File too large"):
+        validate_upload_limits(b"x" * (MAX_UPLOAD_BYTES + 1))
+    with pytest.raises(ValueError, match="Too many rows"):
+        validate_upload_limits(b"ok", MAX_UPLOAD_ROWS + 1)
+
+    df = pd.DataFrame({"id": list(range(1, 56))})
+    page_df, cur, total_pages, start_1 = paginate_dataframe(df, page=2, page_size=25)
+    assert (cur, total_pages, start_1, len(page_df)) == (2, 3, 26, 25)
+    last_df, cur2, _, start2 = paginate_dataframe(df, page=99, page_size=25)
+    assert (cur2, start2, len(last_df)) == (3, 51, 5)
+
+
 
 def test_mixed_date_formats_are_parseable():
     frame = sample_transactions().iloc[:1].copy()

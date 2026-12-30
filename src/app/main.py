@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -44,6 +46,7 @@ from src.pipeline.churn_predictor import (
 )
 from src.pipeline.data_quality import TRANSACTION_COLUMNS, clean_transactions, read_transactions
 from src.pipeline.eda_analysis import run_eda_on_frame
+from src.pipeline.logging_config import get_logger, log_duration
 from src.pipeline.rfm_analysis import (
     DEFAULT_SNAPSHOT,
     SEGMENT_ORDER,
@@ -52,6 +55,11 @@ from src.pipeline.rfm_analysis import (
     customer_rfm,
     kpis,
 )
+
+LOGGER = get_logger("retention.app")
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB safety cap
+MAX_UPLOAD_ROWS = 250_000
+UPLOAD_COOLDOWN_SECONDS = 3.0
 
 # ---------------------------------------------------------------------------
 # PAGE CONFIG & EDITORIAL ALTAIR THEME
@@ -671,9 +679,77 @@ hr {
     font-variant-numeric: tabular-nums;
 }
 
+/* Smooth transitions, skeleton shimmer, empty states & responsive grid */
+@keyframes shimmer {
+    0%   { background-position: -200% 0; }
+    100% { background-position: 200% 0; }
+}
+@keyframes pageFade {
+    from { opacity: 0.92; }
+    to   { opacity: 1; }
+}
+.skeleton-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 0.85rem;
+    margin: 1rem 0 1.25rem;
+}
+.skeleton-card, .skeleton-chart {
+    border-radius: 13px;
+    border: 1px solid var(--border);
+    background: linear-gradient(
+        90deg,
+        hsla(226, 22%, 11%, 0.72) 25%,
+        hsla(226, 22%, 16%, 0.88) 50%,
+        hsla(226, 22%, 11%, 0.72) 75%
+    );
+    background-size: 200% 100%;
+    animation: shimmer 1.4s ease-in-out infinite;
+}
+.skeleton-card { height: 108px; }
+.skeleton-chart { height: 240px; }
+
+.empty-state {
+    background: var(--glass);
+    backdrop-filter: blur(18px);
+    border: 1px dashed var(--border-strong);
+    border-radius: 14px;
+    padding: 2.2rem 1.8rem;
+    text-align: center;
+    margin: 1.25rem 0;
+}
+.empty-title {
+    font-family: 'Outfit', sans-serif;
+    font-size: 1.2rem;
+    font-weight: 600;
+    color: var(--ink);
+    margin-bottom: 0.35rem;
+}
+.empty-body {
+    font-size: 0.88rem;
+    color: var(--muted);
+    max-width: 480px;
+    margin: 0 auto;
+    line-height: 1.55;
+}
+
+.kpi-cell { min-height: 108px; }
+.block-container { animation: pageFade 0.16s ease-out; }
+
+@media (max-width: 1024px) {
+    .kpi-strip { grid-template-columns: repeat(2, 1fr); }
+    .skeleton-grid { grid-template-columns: repeat(2, 1fr); }
+}
 @media (max-width: 900px) {
     .wf-grid { grid-template-columns: 1fr; }
-    .kpi-strip { grid-template-columns: repeat(2, 1fr); }
+    .window-strip { grid-template-columns: 1fr; }
+    .win-arrow { display: none; }
+}
+@media (max-width: 640px) {
+    .kpi-strip { grid-template-columns: 1fr; }
+    .skeleton-grid { grid-template-columns: 1fr; }
+    .masthead { flex-direction: column; gap: 0.35rem; border-radius: 12px; text-align: center; }
+    .cover-headline { font-size: 2.2rem; }
 }
 </style>
 """, unsafe_allow_html=True)
@@ -748,76 +824,103 @@ def _attach_models_and_shap(
     return rfm, model_res, model_error
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner=False, ttl=300, max_entries=4)
 def load_demo_workspace(snapshot: str = "2026-06-18"):
-    if DEMO_CLEAN_PATH.exists():
-        raw_df = read_transactions(DEMO_CLEAN_PATH)
-        origin = "data/cleaned_transactions.xlsx"
-    elif DEMO_RAW_PATH.exists():
-        raw_df = read_transactions(DEMO_RAW_PATH)
-        origin = "data/raw_transactions.csv"
-    else:
-        _, raw_df = generate_data(write_files=False)
-        origin = "in-memory seed-42 generator"
+    with log_duration(LOGGER, "app.load_demo", snapshot_date=snapshot):
+        if DEMO_CLEAN_PATH.exists():
+            raw_df = read_transactions(DEMO_CLEAN_PATH)
+            origin = "data/cleaned_transactions.xlsx"
+        elif DEMO_RAW_PATH.exists():
+            raw_df = read_transactions(DEMO_RAW_PATH)
+            origin = "data/raw_transactions.csv"
+        else:
+            _, raw_df = generate_data(write_files=False)
+            origin = "in-memory seed-42 generator"
 
-    tx, cleaning = clean_transactions(raw_df)
-    rfm = customer_rfm(tx, snapshot)
-    cohort = cohort_retention(tx)
-    rfm, model_res, model_error = _attach_models_and_shap(tx, rfm, snapshot)
-    cleaning["origin"] = origin
-    return tx, rfm, cohort, model_res, model_error, cleaning
+        tx, cleaning = clean_transactions(raw_df)
+        rfm = customer_rfm(tx, snapshot)
+        cohort = cohort_retention(tx)
+        rfm, model_res, model_error = _attach_models_and_shap(tx, rfm, snapshot)
+        cleaning["origin"] = origin
+        return tx, rfm, cohort, model_res, model_error, cleaning
 
 
-@st.cache_data(show_spinner=False)
+def validate_upload_limits(raw_bytes: bytes, row_count: int | None = None) -> None:
+    """Enforce upload byte and row caps to protect single-node app memory."""
+    if len(raw_bytes) > MAX_UPLOAD_BYTES:
+        mb = len(raw_bytes) / (1024 * 1024)
+        raise ValueError(f"File too large ({mb:.1f} MB). Maximum supported upload size is 25 MB.")
+    if row_count is not None and row_count > MAX_UPLOAD_ROWS:
+        raise ValueError(
+            f"Too many rows ({row_count:,}). Maximum supported upload size is {MAX_UPLOAD_ROWS:,} rows."
+        )
+
+
+def paginate_dataframe(df: pd.DataFrame, page: int, page_size: int) -> tuple[pd.DataFrame, int, int, int]:
+    """Return (page_slice, clamped_page, total_pages, start_index_1based)."""
+    total = len(df)
+    if total == 0:
+        return df, 1, 1, 0
+    total_pages = max(1, math.ceil(total / page_size))
+    clamped = max(1, min(int(page), total_pages))
+    start = (clamped - 1) * page_size
+    return df.iloc[start:start + page_size], clamped, total_pages, start + 1
+
+
+@st.cache_data(show_spinner=False, ttl=300, max_entries=8)
 def load_upload_workspace(raw_bytes: bytes, filename: str, snapshot: str):
-    lower = filename.lower()
-    if lower.endswith(".csv"):
-        raw_df = pd.read_csv(io.BytesIO(raw_bytes))
-    elif lower.endswith((".xlsx", ".xls")):
-        raw_df = pd.read_excel(io.BytesIO(raw_bytes))
-    else:
-        raise ValueError("Unsupported file type. Upload a .csv, .xlsx, or .xls file.")
+    validate_upload_limits(raw_bytes)
+    with log_duration(LOGGER, "app.load_upload", file_name=filename, snapshot_date=snapshot):
+        lower = filename.lower()
+        if lower.endswith(".csv"):
+            raw_df = pd.read_csv(io.BytesIO(raw_bytes))
+        elif lower.endswith((".xlsx", ".xls")):
+            raw_df = pd.read_excel(io.BytesIO(raw_bytes))
+        else:
+            raise ValueError("Unsupported file type. Upload a .csv, .xlsx, or .xls file.")
 
-    tx, cleaning = clean_transactions(raw_df)
-    if len(tx) == 0:
-        raise ValueError("No valid transactions remained after cleaning.")
-    rfm = customer_rfm(tx, snapshot)
-    cohort = cohort_retention(tx)
-    rfm, model_res, model_error = _attach_models_and_shap(tx, rfm, snapshot)
-    cleaning["origin"] = f"uploaded:{filename}"
-    return tx, rfm, cohort, model_res, model_error, cleaning
+        validate_upload_limits(raw_bytes, len(raw_df))
+        tx, cleaning = clean_transactions(raw_df)
+        if len(tx) == 0:
+            raise ValueError("No valid transactions remained after cleaning.")
+        rfm = customer_rfm(tx, snapshot)
+        cohort = cohort_retention(tx)
+        rfm, model_res, model_error = _attach_models_and_shap(tx, rfm, snapshot)
+        cleaning["origin"] = f"uploaded:{filename}"
+        return tx, rfm, cohort, model_res, model_error, cleaning
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner=False, ttl=300, max_entries=4)
 def load_postgres_workspace(snapshot: str = "2026-06-18"):
-    tx_raw = load_transactions_from_postgres()
-    tx, cleaning = clean_transactions(tx_raw)
-    sql_rfm = load_rfm_from_postgres(snapshot)
-    sql_cohorts = load_cohorts_from_postgres()
+    with log_duration(LOGGER, "app.load_postgres", snapshot_date=snapshot):
+        tx_raw = load_transactions_from_postgres()
+        tx, cleaning = clean_transactions(tx_raw)
+        sql_rfm = load_rfm_from_postgres(snapshot)
+        sql_cohorts = load_cohorts_from_postgres()
 
-    rfm = sql_rfm.rename(columns={
-        "recency": "Recency",
-        "frequency": "Frequency",
-        "monetary": "Monetary",
-        "rfm_score": "RFM_Score",
-        "rfm_segment": "Segment",
-        "churn_event": "ChurnEvent",
-    }).copy()
-    rfm["Recency"] = rfm["Recency"].astype(int)
-    rfm["Frequency"] = rfm["Frequency"].astype(int)
-    rfm["Monetary"] = rfm["Monetary"].astype(float)
-    rfm["ChurnEvent"] = rfm["ChurnEvent"].astype(int)
-    rfm["R_score"] = rfm["RFM_Score"].astype(str).str[0].astype(int)
-    rfm["F_score"] = rfm["RFM_Score"].astype(str).str[1].astype(int)
-    rfm["M_score"] = rfm["RFM_Score"].astype(str).str[2].astype(int)
+        rfm = sql_rfm.rename(columns={
+            "recency": "Recency",
+            "frequency": "Frequency",
+            "monetary": "Monetary",
+            "rfm_score": "RFM_Score",
+            "rfm_segment": "Segment",
+            "churn_event": "ChurnEvent",
+        }).copy()
+        rfm["Recency"] = rfm["Recency"].astype(int)
+        rfm["Frequency"] = rfm["Frequency"].astype(int)
+        rfm["Monetary"] = rfm["Monetary"].astype(float)
+        rfm["ChurnEvent"] = rfm["ChurnEvent"].astype(int)
+        rfm["R_score"] = rfm["RFM_Score"].astype(str).str[0].astype(int)
+        rfm["F_score"] = rfm["RFM_Score"].astype(str).str[1].astype(int)
+        rfm["M_score"] = rfm["RFM_Score"].astype(str).str[2].astype(int)
 
-    cohort = sql_cohorts.copy()
-    cohort["cohort_month"] = pd.to_datetime(cohort["cohort_month"]).dt.strftime("%Y-%m")
-    cohort["retention_rate"] = cohort["retention_rate"].astype(float)
+        cohort = sql_cohorts.copy()
+        cohort["cohort_month"] = pd.to_datetime(cohort["cohort_month"]).dt.strftime("%Y-%m")
+        cohort["retention_rate"] = cohort["retention_rate"].astype(float)
 
-    rfm, model_res, model_error = _attach_models_and_shap(tx, rfm, snapshot)
-    cleaning["origin"] = "PostgreSQL (raw_transactions)"
-    return tx, rfm, cohort, model_res, model_error, cleaning
+        rfm, model_res, model_error = _attach_models_and_shap(tx, rfm, snapshot)
+        cleaning["origin"] = "PostgreSQL (raw_transactions)"
+        return tx, rfm, cohort, model_res, model_error, cleaning
 
 
 def _fast_cohort(cleaned_tx: pd.DataFrame) -> pd.DataFrame:
@@ -908,6 +1011,21 @@ def _kpi_strip(items: list[tuple[str, str, str, str]]) -> None:
         for label, value, sub, tone in items
     )
     st.markdown(f'<div class="kpi-strip" style="--cols:{cols};">{cells}</div>', unsafe_allow_html=True)
+
+
+def _empty_state(title: str, body: str) -> None:
+    st.markdown(
+        f'<div class="empty-state">'
+        f'<div class="empty-title">{title}</div>'
+        f'<div class="empty-body">{body}</div>'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def _reset_filters() -> None:
+    st.session_state["filter_segs"] = list(SEGMENT_ORDER)
+    st.session_state["filter_tiers"] = ["Low", "Medium", "High"]
 
 
 def _page_header(eyebrow: str, title: str, insight: str) -> None:
@@ -1044,10 +1162,22 @@ def render_upload():
 
         if uploaded is not None:
             if st.button("Run Analysis", type="primary", width="stretch"):
-                st.session_state["_upload_bytes"] = uploaded.read()
-                st.session_state["_upload_name"] = uploaded.name
-                st.session_state["_upload_snapshot"] = snapshot.strftime("%Y-%m-%d")
-                _go("loading", mode="upload")
+                now = time.monotonic()
+                last = st.session_state.get("_last_upload_ts", 0.0)
+                if now - last < UPLOAD_COOLDOWN_SECONDS:
+                    st.warning("Please wait a couple of seconds before re-uploading.")
+                else:
+                    raw_bytes = uploaded.read()
+                    try:
+                        validate_upload_limits(raw_bytes)
+                    except ValueError as exc:
+                        st.error(str(exc))
+                    else:
+                        st.session_state["_last_upload_ts"] = now
+                        st.session_state["_upload_bytes"] = raw_bytes
+                        st.session_state["_upload_name"] = uploaded.name
+                        st.session_state["_upload_snapshot"] = snapshot.strftime("%Y-%m-%d")
+                        _go("loading", mode="upload")
 
         st.divider()
         st.caption("No file handy? Open the built-in synthetic ledger instead.")
@@ -1066,6 +1196,15 @@ def render_loading():
         unsafe_allow_html=True,
     )
     progress = st.progress(15, text="Loading transaction records…")
+    skeleton = st.empty()
+    skeleton.markdown(
+        '<div class="skeleton-grid">'
+        '<div class="skeleton-card"></div><div class="skeleton-card"></div>'
+        '<div class="skeleton-card"></div><div class="skeleton-card"></div>'
+        '</div>'
+        '<div class="skeleton-chart"></div>',
+        unsafe_allow_html=True,
+    )
 
     try:
         if mode == "postgres":
@@ -1089,7 +1228,9 @@ def render_loading():
             source_label = f"Synthetic demo · {len(rfm):,} accounts"
         progress.progress(100, text="Done.")
     except Exception as exc:
+        skeleton.empty()
         progress.empty()
+        LOGGER.exception("app.load_failed", extra={"mode": mode})
         st.error(f"Could not load data: {exc}")
         c1, c2 = st.columns(2)
         with c1:
@@ -1114,6 +1255,7 @@ def render_loading():
     st.session_state.pop("_cache_xlsx", None)
     st.session_state.pop("_cache_eda", None)
     st.session_state.pop("_cache_model", None)
+    skeleton.empty()
     progress.empty()
     render_workspace()
 
@@ -1160,13 +1302,15 @@ def render_sidebar():
         selected_segs = st.multiselect(
             "RFM Segments",
             SEGMENT_ORDER,
-            default=SEGMENT_ORDER,
+            default=st.session_state.get("filter_segs", SEGMENT_ORDER),
+            key="filter_segs",
             placeholder="Select segments…",
         )
         selected_tiers = st.multiselect(
             "Risk Tier",
             ["Low", "Medium", "High"],
-            default=["Low", "Medium", "High"],
+            default=st.session_state.get("filter_tiers", ["Low", "Medium", "High"]),
+            key="filter_tiers",
             placeholder="Select risk tiers…",
         )
 
@@ -1381,20 +1525,79 @@ def page_segments(filtered_rfm):
     st.markdown(f'<div class="sec-head">Customer directory · no PII ({len(filtered_rfm):,} rows)</div>', unsafe_allow_html=True)
     cols = ["customer_id", "Segment", "RFM_Score", "Recency", "Frequency", "Monetary", "ChurnProbability", "RiskTier"]
     cols_present = [c for c in cols if c in filtered_rfm.columns]
-    st.dataframe(
-        filtered_rfm[cols_present].sort_values("Monetary", ascending=False),
-        width="stretch",
-        hide_index=True,
-        column_config={
-            "customer_id": st.column_config.NumberColumn("Customer ID", format="%d"),
-            "RFM_Score": st.column_config.TextColumn("RFM"),
-            "Recency": st.column_config.NumberColumn("Recency (d)", format="%d"),
-            "Frequency": st.column_config.NumberColumn("Orders", format="%d"),
-            "Monetary": st.column_config.NumberColumn("Spend", format="$%.2f"),
-            "ChurnProbability": st.column_config.ProgressColumn("90d Churn Risk", min_value=0.0, max_value=1.0, format="%.1f%%"),
-            "RiskTier": st.column_config.TextColumn("Tier"),
-        },
-    )
+
+    # Batched search form prevents laggy rerun-per-keystroke filtering.
+    with st.form("directory_search_form", clear_on_submit=False, border=False):
+        s_col, sz_col, btn_col = st.columns([2.2, 0.9, 0.7])
+        with s_col:
+            search_q = st.text_input(
+                "Search Customer ID or Segment",
+                value=st.session_state.get("dir_search", ""),
+                placeholder="e.g. 1042 or Champions (press Enter to apply)",
+                label_visibility="collapsed",
+            )
+        with sz_col:
+            page_size = st.selectbox(
+                "Rows per page",
+                [25, 50, 100],
+                index=[25, 50, 100].index(st.session_state.get("dir_page_size", 50)),
+                label_visibility="collapsed",
+            )
+        with btn_col:
+            apply_search = st.form_submit_button("Apply", width="stretch")
+    if apply_search:
+        st.session_state["dir_search"] = search_q.strip()
+        st.session_state["dir_page_size"] = page_size
+        st.session_state["dir_page"] = 1
+
+    active_query = st.session_state.get("dir_search", "")
+    active_size = st.session_state.get("dir_page_size", 50)
+    dir_df = filtered_rfm[cols_present].sort_values("Monetary", ascending=False)
+    if active_query:
+        q_low = active_query.lower()
+        dir_df = dir_df[
+            dir_df["customer_id"].astype(str).str.contains(q_low, regex=False)
+            | dir_df["Segment"].astype(str).str.lower().str.contains(q_low, regex=False)
+            | dir_df["RFM_Score"].astype(str).str.contains(q_low, regex=False)
+        ]
+
+    if dir_df.empty:
+        _empty_state(
+            "No matching customers",
+            f"No rows matched '{active_query}'. Clear the search query or widen your sidebar filters.",
+        )
+    else:
+        total_pages = max(1, math.ceil(len(dir_df) / active_size))
+        pg_col, info_col = st.columns([1, 3])
+        with pg_col:
+            cur_page = st.number_input(
+                "Page",
+                min_value=1,
+                max_value=total_pages,
+                value=min(st.session_state.get("dir_page", 1), total_pages),
+                step=1,
+                label_visibility="collapsed",
+            )
+        page_df, cur_page, total_pages, start_1 = paginate_dataframe(dir_df, int(cur_page), active_size)
+        st.session_state["dir_page"] = cur_page
+        with info_col:
+            end_1 = start_1 + len(page_df) - 1
+            st.caption(f"Showing **{start_1:,}–{end_1:,}** of **{len(dir_df):,}** accounts · Page **{cur_page}** of **{total_pages}**")
+
+        st.dataframe(
+            page_df,
+            width="stretch",
+            hide_index=True,
+            column_config={
+                "customer_id": st.column_config.NumberColumn("Customer ID", format="%d"),
+                "RFM_Score": st.column_config.TextColumn("RFM"),
+                "Recency": st.column_config.NumberColumn("Recency (d)", format="%d"),
+                "Frequency": st.column_config.NumberColumn("Orders", format="%d"),
+                "Monetary": st.column_config.NumberColumn("Spend", format="$%.2f"),
+                "ChurnProbability": st.column_config.ProgressColumn("90d Churn Risk", min_value=0.0, max_value=1.0, format="%.1f%%"),
+                "RiskTier": st.column_config.TextColumn("Tier"),
+            },
+        )
 
     d1, d2, _ = st.columns([1, 1.2, 2])
     with d1:
@@ -1691,7 +1894,10 @@ def page_churn(filtered_rfm, full_rfm, model_res, model_error):
         .copy()
     )
     if queue.empty:
-        st.info("No High-risk accounts match the active filters.")
+        _empty_state(
+            "No High-risk accounts in current view",
+            "Great news — zero accounts exceed the 66% churn probability threshold under the active filters.",
+        )
     else:
         queue["Playbook"] = queue["Segment"].map(PLAYBOOKS)
         cols = ["customer_id", "Segment", "Recency", "Frequency", "Monetary", "ChurnProbability", "Playbook"]
@@ -1907,7 +2113,13 @@ def render_workspace():
     nav = st.session_state["nav"]
 
     if nav != "pipeline" and filtered_rfm.empty:
-        st.warning("No accounts match the active filters. Select at least one segment and risk tier in the sidebar.")
+        _empty_state(
+            "No accounts match the active filters",
+            "Your sidebar filter combination returned zero rows. Reset filters to restore the full portfolio view.",
+        )
+        _, c_btn, _ = st.columns([1.4, 1, 1.4])
+        with c_btn:
+            st.button("Reset filters", type="primary", width="stretch", on_click=_reset_filters)
         return
 
     if len(filtered_rfm) == len(rfm):

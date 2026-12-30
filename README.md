@@ -125,6 +125,13 @@ Uploaded CSV/Excel files must include these 6 columns (a downloadable template i
 
 Customer PII (`name`, `email`, `address`) is never used as ML features or surfaced in UI tables/exports.
 
+## Operations & Reliability (V1)
+
+- **Structured JSON logging:** `src/pipeline/logging_config.py` emits single-line JSON logs with `duration_ms` for pipeline stages, database queries, and Streamlit loads.
+- **Database timeouts & secrets:** `get_db_connection()` reads `DATABASE_URL` (or `DB_*`) from environment variables or Streamlit Cloud `st.secrets` only, with `connect_timeout=5s` and `statement_timeout=15000ms`. All SQL queries are parameterized; `customer_analytics` writes are idempotent (`ON CONFLICT DO UPDATE`).
+- **Backups:** When hosting on Neon PostgreSQL, enable automated point-in-time backups; for self-hosted PostgreSQL, run `pg_dump "$env:DATABASE_URL" -Fc -f backup.dump`.
+- **Upload safety:** CSV/Excel uploads are capped at `25 MB` / `250,000` rows with a short per-session cooldown, and the Customer Directory uses batched search + pagination.
+
 ## Model Methodology & Limitations
 
 - **Descriptive Snapshot KPI (SQL/BI):** `90d Inactivity Rate` uses `frequency >= 2 AND recency >= 90` to stay aligned across Excel, SQL, and Pandas triangulation.

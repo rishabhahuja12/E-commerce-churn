@@ -11,17 +11,47 @@ from src.pipeline.data_quality import TRANSACTION_COLUMNS, validate_transactions
 load_dotenv()
 ROOT = Path(__file__).resolve().parents[2]
 
-def get_db_connection():
-    url = os.getenv("DATABASE_URL")
+DEFAULT_CONNECT_TIMEOUT_SECONDS = 5
+DEFAULT_STATEMENT_TIMEOUT_MS = 15000
+
+
+def _read_config_value(key: str) -> str | None:
+    """Read secret/config from env vars first, then Streamlit secrets if available."""
+    value = os.getenv(key)
+    if value:
+        return value
+    try:
+        import streamlit as st
+        if key in st.secrets:
+            secret_val = st.secrets[key]
+            return str(secret_val) if secret_val else None
+    except Exception:
+        pass
+    return None
+
+
+def get_db_connection(
+    connect_timeout: int = DEFAULT_CONNECT_TIMEOUT_SECONDS,
+    statement_timeout_ms: int = DEFAULT_STATEMENT_TIMEOUT_MS,
+):
+    """Open a PostgreSQL connection with explicit connect and statement timeouts."""
+    options = f"-c statement_timeout={int(statement_timeout_ms)}"
+    url = _read_config_value("DATABASE_URL")
     if url:
-        return psycopg2.connect(url)
+        return psycopg2.connect(url, connect_timeout=int(connect_timeout), options=options)
     required = ["DB_NAME", "DB_USER", "DB_PASSWORD"]
-    missing = [key for key in required if not os.getenv(key)]
+    missing = [key for key in required if not _read_config_value(key)]
     if missing:
         raise RuntimeError("Missing database configuration: " + ", ".join(missing))
-    return psycopg2.connect(host=os.getenv("DB_HOST", "localhost"), port=os.getenv("DB_PORT", "5432"),
-                            dbname=os.getenv("DB_NAME"), user=os.getenv("DB_USER"),
-                            password=os.getenv("DB_PASSWORD"))
+    return psycopg2.connect(
+        host=_read_config_value("DB_HOST") or "localhost",
+        port=_read_config_value("DB_PORT") or "5432",
+        dbname=_read_config_value("DB_NAME"),
+        user=_read_config_value("DB_USER"),
+        password=_read_config_value("DB_PASSWORD"),
+        connect_timeout=int(connect_timeout),
+        options=options,
+    )
 
 def seed_database(customers_path=None, cleaned_tx_path=None):
     customers_path = Path(customers_path or ROOT / "data" / "raw_customers.csv")
