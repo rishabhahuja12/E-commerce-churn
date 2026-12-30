@@ -31,6 +31,7 @@ export const api = {
   meta: () => request('/api/meta'),
   summary: (filters) => request(`/api/summary${buildQuery(filters)}`),
   customers: (params) => request(`/api/customers${buildQuery(params)}`),
+  customerDetail: (customerId) => request(`/api/customers/${customerId}`),
   churn: (filters) => request(`/api/churn${buildQuery(filters)}`),
   cohorts: (filters) => request(`/api/cohorts${buildQuery(filters)}`),
   simulate: (payload) =>

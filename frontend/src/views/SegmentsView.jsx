@@ -15,7 +15,7 @@ import { api } from '../lib/api'
 import { SEGMENT_COLORS, fmtNum, fmtPct, fmtUsd, riskBadgeClass } from '../lib/format'
 import { Card, EmptyState, PageHeader } from '../components/ui'
 
-export default function SegmentsView({ summary, filters, onResetFilters }) {
+export default function SegmentsView({ summary, filters, onResetFilters, onInspectCustomer }) {
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
   const [sort, setSort] = useState('Monetary')
@@ -302,8 +302,15 @@ export default function SegmentsView({ summary, filters, onResetFilters }) {
                 </tr>
               ) : (
                 custData.rows.map((r) => (
-                  <tr key={r.customer_id} className="hover:bg-zinc-50/80 transition-colors">
-                    <td className="px-4 py-2 tabular-nums font-medium text-zinc-950">#{r.customer_id}</td>
+                  <tr
+                    key={r.customer_id}
+                    onClick={() => onInspectCustomer?.(r.customer_id)}
+                    className="hover:bg-blue-50/50 transition-colors cursor-pointer group"
+                    title="Click to inspect customer profile & SHAP drivers"
+                  >
+                    <td className="px-4 py-2 tabular-nums font-medium text-blue-700 group-hover:underline">
+                      #{r.customer_id}
+                    </td>
                     <td className="px-4 py-2 text-zinc-700">{r.segment}</td>
                     <td className="px-4 py-2 tabular-nums text-zinc-500">{r.rfm_score}</td>
                     <td className="px-4 py-2 text-right tabular-nums text-zinc-600">{r.recency}d</td>

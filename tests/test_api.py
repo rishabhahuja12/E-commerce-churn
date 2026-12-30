@@ -46,6 +46,17 @@ def test_api_customers_search_sort_pagination():
     assert filtered.status_code == 200
     assert all(r["segment"] == "Champions" for r in filtered.json()["rows"])
 
+    cid = data["rows"][0]["customer_id"]
+    detail = client.get(f"/api/customers/{cid}")
+    assert detail.status_code == 200
+    dj = detail.json()
+    assert dj["customer_id"] == cid
+    assert len(dj["recent_orders"]) >= 1
+    assert len(dj["local_shap"]) == 11
+
+    missing = client.get("/api/customers/99999999")
+    assert missing.status_code == 404
+
 
 def test_api_churn_simulate_and_cohorts():
     c = client.get("/api/churn")

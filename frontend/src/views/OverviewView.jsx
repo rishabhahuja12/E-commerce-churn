@@ -133,21 +133,21 @@ export default function OverviewView({ data, loading, filters, onResetFilters, m
               <AreaChart data={monthly} margin={{ left: 4, right: 12, top: 8, bottom: 4 }}>
                 <defs>
                   <linearGradient id="revFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#09090B" stopOpacity={0.12} />
-                    <stop offset="100%" stopColor="#09090B" stopOpacity={0.0} />
+                    <stop offset="0%" stopColor="#2563EB" stopOpacity={0.16} />
+                    <stop offset="100%" stopColor="#2563EB" stopOpacity={0.0} />
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#ECECEF" />
                 <XAxis
                   dataKey="month"
-                  tick={{ fontSize: 10.5, fill: '#71717A' }}
+                  tick={{ fontSize: 10.5, fill: '#64748B' }}
                   axisLine={false}
                   tickLine={false}
                   minTickGap={22}
                 />
                 <YAxis
                   tickFormatter={(v) => `$${Math.round(v / 1000)}k`}
-                  tick={{ fontSize: 11, fill: '#71717A' }}
+                  tick={{ fontSize: 11, fill: '#64748B' }}
                   axisLine={false}
                   tickLine={false}
                   width={48}
@@ -157,10 +157,10 @@ export default function OverviewView({ data, loading, filters, onResetFilters, m
                   type="monotone"
                   dataKey="revenue"
                   name="Revenue"
-                  stroke="#09090B"
+                  stroke="#2563EB"
                   strokeWidth={2}
                   fill="url(#revFill)"
-                  activeDot={{ r: 4, fill: '#09090B' }}
+                  activeDot={{ r: 4, fill: '#2563EB' }}
                 />
               </AreaChart>
             </ResponsiveContainer>

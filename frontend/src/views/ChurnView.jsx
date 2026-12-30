@@ -36,7 +36,7 @@ function SliderControl({ label, value, min, max, step = 1, unit = '', onChange }
   )
 }
 
-export default function ChurnView({ filters, onResetFilters }) {
+export default function ChurnView({ filters, onResetFilters, onInspectCustomer }) {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [simInput, setSimInput] = useState({
@@ -310,7 +310,7 @@ export default function ChurnView({ filters, onResetFilters }) {
                   tickLine={false}
                 />
                 <Tooltip content={<ChartTooltip valueFormatter={(v) => Number(v).toFixed(4)} />} />
-                <Bar dataKey="importance" name="Mean |SHAP|" fill="#09090B" radius={[0, 3, 3, 0]} barSize={14} />
+                <Bar dataKey="importance" name="Mean |SHAP|" fill="#2563EB" radius={[0, 3, 3, 0]} barSize={14} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -371,8 +371,15 @@ export default function ChurnView({ filters, onResetFilters }) {
               </thead>
               <tbody className="divide-y divide-zinc-100">
                 {data.high_risk_queue.map((r) => (
-                  <tr key={r.customer_id} className="hover:bg-zinc-50/70">
-                    <td className="px-4 py-2 tabular-nums font-medium text-zinc-950">#{r.customer_id}</td>
+                  <tr
+                    key={r.customer_id}
+                    onClick={() => onInspectCustomer?.(r.customer_id)}
+                    className="hover:bg-blue-50/50 transition-colors cursor-pointer group"
+                    title="Click to inspect customer profile & SHAP drivers"
+                  >
+                    <td className="px-4 py-2 tabular-nums font-medium text-blue-700 group-hover:underline">
+                      #{r.customer_id}
+                    </td>
                     <td className="px-3 py-2 text-zinc-700 whitespace-nowrap">{r.segment}</td>
                     <td className="px-3 py-2 text-right tabular-nums text-zinc-600">{r.recency}d</td>
                     <td className="px-3 py-2 text-right tabular-nums text-zinc-600">{r.frequency}</td>

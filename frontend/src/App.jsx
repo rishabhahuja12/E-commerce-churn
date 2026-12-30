@@ -7,11 +7,14 @@ import {
   LayoutDashboard,
   Menu,
   RotateCcw,
+  Search,
   Users,
   X,
 } from 'lucide-react'
 import { api } from './lib/api'
 import { SEGMENT_ORDER } from './lib/format'
+import CustomerDrawer from './components/CustomerDrawer'
+import CommandPalette from './components/CommandPalette'
 import HomeView from './views/HomeView'
 import OverviewView from './views/OverviewView'
 import SegmentsView from './views/SegmentsView'
@@ -39,6 +42,28 @@ export default function App() {
   const [error, setError] = useState(null)
   const [selectedSegments, setSelectedSegments] = useState(SEGMENT_ORDER)
   const [selectedTiers, setSelectedTiers] = useState(ALL_TIERS)
+  const [inspectedCustomerId, setInspectedCustomerId] = useState(null)
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [highRiskPreview, setHighRiskPreview] = useState([])
+
+  // Global Ctrl+K / Cmd+K shortcut.
+  useEffect(() => {
+    const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setPaletteOpen((open) => !open)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  useEffect(() => {
+    api
+      .churn({})
+      .then((res) => setHighRiskPreview(res.high_risk_queue || []))
+      .catch(() => {})
+  }, [meta?.loaded_at])
 
   const filters = {
     segments: selectedSegments,
@@ -109,21 +134,52 @@ export default function App() {
     }
   }
 
+  const handleNavigateFromPalette = (target) => {
+    if (target === 'home') {
+      setScreen('home')
+    } else {
+      setNav(target)
+      setScreen('dashboard')
+    }
+  }
+
   if (screen === 'home') {
     return (
-      <HomeView
-        meta={meta}
-        summary={summary}
-        onEnterDashboard={() => {
-          setNav('overview')
-          setScreen('dashboard')
-        }}
-        onOpenUpload={() => {
-          setNav('pipeline')
-          setScreen('dashboard')
-        }}
-        onSwitchPostgres={handleSwitchPostgresFromHome}
-      />
+      <>
+        <HomeView
+          meta={meta}
+          summary={summary}
+          highRiskPreview={highRiskPreview}
+          onEnterDashboard={() => {
+            setNav('overview')
+            setScreen('dashboard')
+          }}
+          onOpenUpload={() => {
+            setNav('pipeline')
+            setScreen('dashboard')
+          }}
+          onSwitchPostgres={handleSwitchPostgresFromHome}
+          onInspectCustomer={(cid) => {
+            setScreen('dashboard')
+            setNav('segments')
+            setInspectedCustomerId(cid)
+          }}
+        />
+        <CustomerDrawer
+          customerId={inspectedCustomerId}
+          onClose={() => setInspectedCustomerId(null)}
+        />
+        <CommandPalette
+          open={paletteOpen}
+          onClose={() => setPaletteOpen(false)}
+          onNavigate={handleNavigateFromPalette}
+          onOpenCustomer={(cid) => {
+            setScreen('dashboard')
+            setInspectedCustomerId(cid)
+          }}
+          onResetFilters={resetFilters}
+        />
+      </>
     )
   }
 
@@ -141,10 +197,10 @@ export default function App() {
             className="flex items-center gap-2 cursor-pointer group"
             title="Back to home"
           >
-            <div className="w-6 h-6 rounded-md bg-zinc-950 text-white flex items-center justify-center">
+            <div className="w-6 h-6 rounded-md bg-blue-600 text-white flex items-center justify-center">
               <BarChart3 className="w-3.5 h-3.5" />
             </div>
-            <span className="font-display text-base font-semibold tracking-tight text-zinc-950 group-hover:text-zinc-700 transition-colors">
+            <span className="font-display text-base font-semibold tracking-tight text-slate-900 group-hover:text-blue-700 transition-colors">
               RetentionOS
             </span>
           </button>
@@ -171,6 +227,17 @@ export default function App() {
       </div>
 
       <nav className="px-2.5 py-3 space-y-0.5">
+        <button
+          onClick={() => setPaletteOpen(true)}
+          className="w-full flex items-center justify-between px-2.5 py-1.5 mb-2 rounded-md border border-slate-200 bg-slate-50 text-xs text-slate-500 hover:border-slate-300 hover:text-slate-700 transition-colors cursor-pointer"
+        >
+          <span className="inline-flex items-center gap-2">
+            <Search className="w-3.5 h-3.5" /> Quick jump…
+          </span>
+          <kbd className="text-[10px] px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-400">
+            Ctrl K
+          </kbd>
+        </button>
         {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
           const active = nav === id
           return (
@@ -182,11 +249,11 @@ export default function App() {
               }}
               className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-md text-[13px] transition-colors cursor-pointer ${
                 active
-                  ? 'bg-zinc-100 text-zinc-950 font-medium'
-                  : 'text-zinc-600 hover:bg-zinc-50 hover:text-zinc-950'
+                  ? 'bg-blue-50 text-blue-700 font-medium'
+                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
               }`}
             >
-              <Icon className={`w-4 h-4 ${active ? 'text-zinc-950' : 'text-zinc-400'}`} />
+              <Icon className={`w-4 h-4 ${active ? 'text-blue-600' : 'text-slate-400'}`} />
               {label}
             </button>
           )
@@ -261,7 +328,7 @@ export default function App() {
   )
 
   return (
-    <div className="min-h-screen flex bg-[#FAFAFA]">
+    <div className="min-h-screen flex bg-[#F6F8FB]">
       {/* Desktop fixed sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-[236px] lg:fixed lg:inset-y-0 bg-white border-r border-zinc-200 z-20">
         {sidebarContent}
@@ -313,13 +380,36 @@ export default function App() {
             />
           )}
           {nav === 'segments' && (
-            <SegmentsView summary={summary} filters={apiFilters} onResetFilters={resetFilters} />
+            <SegmentsView
+              summary={summary}
+              filters={apiFilters}
+              onResetFilters={resetFilters}
+              onInspectCustomer={(cid) => setInspectedCustomerId(cid)}
+            />
           )}
-          {nav === 'churn' && <ChurnView filters={apiFilters} onResetFilters={resetFilters} />}
+          {nav === 'churn' && (
+            <ChurnView
+              filters={apiFilters}
+              onResetFilters={resetFilters}
+              onInspectCustomer={(cid) => setInspectedCustomerId(cid)}
+            />
+          )}
           {nav === 'cohorts' && <CohortsView filters={apiFilters} onResetFilters={resetFilters} />}
           {nav === 'pipeline' && <PipelineView meta={meta} onReload={handleDataReload} />}
         </main>
       </div>
+
+      <CustomerDrawer
+        customerId={inspectedCustomerId}
+        onClose={() => setInspectedCustomerId(null)}
+      />
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        onNavigate={handleNavigateFromPalette}
+        onOpenCustomer={(cid) => setInspectedCustomerId(cid)}
+        onResetFilters={resetFilters}
+      />
     </div>
   )
 }

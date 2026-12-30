@@ -499,6 +499,89 @@ def customers(
     return result
 
 
+@app.get("/api/customers/{customer_id}")
+def customer_detail(customer_id: int) -> dict[str, Any]:
+    """Return full behavioral profile, local TreeSHAP drivers, and order history (no PII)."""
+    state = _store.get()
+    rfm = state["rfm"]
+    match = rfm[rfm["customer_id"] == customer_id]
+    if match.empty:
+        raise HTTPException(status_code=404, detail=f"Customer #{customer_id} not found.")
+    row = match.iloc[0]
+
+    tx = state["tx"]
+    cust_tx = tx[tx["customer_id"] == customer_id].sort_values("transaction_date", ascending=False)
+    recent_orders = [
+        {
+            "transaction_id": int(o["transaction_id"]),
+            "date": pd.Timestamp(o["transaction_date"]).strftime("%Y-%m-%d"),
+            "amount": round(float(o["order_amount"]), 2),
+            "item_count": int(o["item_count"]),
+            "category": str(o["category"]),
+        }
+        for o in cust_tx.head(12).to_dict("records")
+    ]
+    cat_breakdown = [
+        {"category": str(k), "orders": int(v)}
+        for k, v in cust_tx["category"].value_counts().items()
+    ]
+
+    # Compute exact local TreeSHAP attributions for this single customer.
+    local_shap: list[dict[str, Any]] = []
+    mr = state["model_res"]
+    if mr and "models" in mr and "xgboost" in mr["models"]:
+        try:
+            pipe = mr["models"]["xgboost"]
+            feat_df = build_feature_matrix(match, tx, state["snapshot_date"])[FEATURE_COLUMNS]
+            transformed = pipe[:-1].transform(feat_df)
+            estimator = pipe.named_steps["model"]
+            if hasattr(estimator, "get_booster"):
+                import xgboost as xgb
+                dmat = xgb.DMatrix(transformed, feature_names=FEATURE_COLUMNS)
+                contribs = estimator.get_booster().predict(dmat, pred_contribs=True)[0, :-1]
+                local_shap = sorted(
+                    [
+                        {
+                            "feature": feat,
+                            "value": round(float(feat_df.iloc[0][feat]), 2),
+                            "impact": round(float(val), 4),
+                        }
+                        for feat, val in zip(FEATURE_COLUMNS, contribs)
+                    ],
+                    key=lambda x: abs(x["impact"]),
+                    reverse=True,
+                )
+        except Exception:
+            LOGGER.exception("api.local_shap_failed", extra={"customer_id": customer_id})
+
+    first_date = pd.Timestamp(cust_tx["transaction_date"].min()).strftime("%Y-%m-%d") if not cust_tx.empty else None
+    last_date = pd.Timestamp(cust_tx["transaction_date"].max()).strftime("%Y-%m-%d") if not cust_tx.empty else None
+    freq = int(row["Frequency"])
+    mon = float(row["Monetary"])
+
+    return {
+        "customer_id": int(row["customer_id"]),
+        "segment": str(row["Segment"]),
+        "rfm_score": str(row["RFM_Score"]),
+        "r_score": int(row["R_score"]),
+        "f_score": int(row["F_score"]),
+        "m_score": int(row["M_score"]),
+        "recency": int(row["Recency"]),
+        "frequency": freq,
+        "monetary": round(mon, 2),
+        "avg_order_value": round(mon / freq if freq else 0.0, 2),
+        "churn_probability": round(float(row["ChurnProbability"]), 4),
+        "risk_tier": str(row["RiskTier"]),
+        "model_eligible": bool(row.get("ModelEligible", freq >= MIN_ELIGIBLE_FREQUENCY)),
+        "playbook": PLAYBOOKS.get(str(row["Segment"]), ""),
+        "first_order_date": first_date,
+        "last_order_date": last_date,
+        "category_breakdown": cat_breakdown,
+        "recent_orders": recent_orders,
+        "local_shap": local_shap,
+    }
+
+
 @app.get("/api/churn")
 def churn(segments: str | None = None, tiers: str | None = None) -> dict[str, Any]:
     state = _store.get()
